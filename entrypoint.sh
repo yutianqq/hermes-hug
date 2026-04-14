@@ -67,4 +67,5 @@ echo "   健康检查: http://localhost:7860/health"
 echo ""
 
 # 启动 Hermes Web Dashboard
-exec hermes web --host 0.0.0.0 --port 7860 --no-open
+# 注意： Hermes v0.9.0 使用 'dashboard' 命令而非 'web' 命令
+exec hermes dashboard --host 0.0.0.0 --port 7860 --no-open
