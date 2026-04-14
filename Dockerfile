@@ -25,8 +25,8 @@ RUN apt-get update && apt-get install -y \
 COPY requirements.txt /tmp/
 RUN pip install --no-cache-dir -r /tmp/requirements.txt
 
-# 安装 Hermes Agent [web] 包含 Dashboard 依赖
-RUN pip install --no-cache-dir hermes-agent[all,web]==0.9.0
+# 安装 Hermes Agent [web] 包含 Dashboard 依赖（从 GitHub 安装最新版）
+RUN pip install --no-cache-dir git+https://github.com/NousResearch/hermes-agent.git@v2026.4.13#egg=hermes-agent[all,web]
 
 # 安装 Playwright（使用精简版以减小镜像体积）
 RUN npx playwright install chromium --with-deps --only-shell
