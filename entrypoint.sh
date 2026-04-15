@@ -26,6 +26,39 @@ if [ -n "$HF_DATASET_REPO" ]; then
     }
 fi
 
+# 检查并创建默认 config.yaml（如果没有）
+CONFIG_FILE="/data/.hermes/config.yaml"
+if [ ! -f "$CONFIG_FILE" ]; then
+    echo "📝 创建默认配置文件..."
+    cat > "$CONFIG_FILE" << 'EOF'
+model:
+  provider: openrouter
+  name: openrouter/free
+  temperature: 0.7
+  max_tokens: 4096
+
+terminal:
+  backend: local
+  timeout: 300
+
+display:
+  skin: default
+  show_tool_progress: true
+
+agent:
+  max_iterations: 50
+  approval_mode: ask
+EOF
+    echo "   ✅ 已创建默认 config.yaml"
+fi
+
+# 如果环境变量设置了模型，更新 config.yaml
+if [ -n "$OPENROUTER_MODEL" ]; then
+    echo "   更新模型配置: $OPENROUTER_MODEL"
+    # 使用 sed 或创建新的 config.yaml
+    sed -i "s/name: .*/name: $OPENROUTER_MODEL/" "$CONFIG_FILE" 2>/dev/null || true
+fi
+
 # 方案3: 注入环境变量到 .env 文件（实时自动持久化）
 echo "⚙️  注入环境变量配置..."
 ENV_FILE="/data/.hermes/.env"
@@ -54,8 +87,15 @@ PERSISTENT_VARS=(
 for var in "${PERSISTENT_VARS[@]}"; do
     if [ -n "${!var}" ]; then
         echo "${var}=${!var}" >> "$ENV_FILE"
+        echo "   ✓ ${var}=${!var:0:20}..."  # 显示前20个字符
+    else
+        echo "   ✗ ${var} is empty or not set"
     fi
 done
+
+# 调试：显示已写入的环境变量
+echo "   环境变量详情："
+cat "$ENV_FILE"
 
 # 标记自动注入（用于区分）
 echo "# Auto-injected by entrypoint.sh" >> "$ENV_FILE"
