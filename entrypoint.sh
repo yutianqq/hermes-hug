@@ -36,6 +36,20 @@ python -m src.data_sync daemon &
 SYNC_PID=$!
 echo "   同步服务 PID: $SYNC_PID"
 
+# 启动消息网关（如果配置了平台）
+echo "📡 检查并启动消息网关..."
+if [ -n "$TELEGRAM_BOT_TOKEN" ] || [ -n "$DISCORD_BOT_TOKEN" ]; then
+    echo "   检测到 Gateway 配置，启动网关..."
+    hermes gateway start &
+    GATEWAY_PID=$!
+    echo "   网关服务 PID: $GATEWAY_PID"
+    sleep 2
+    hermes gateway status || echo "   网关状态检查失败，将继续运行"
+else
+    echo "   未检测到 Gateway 配置（缺少 TELEGRAM_BOT_TOKEN 或 DISCORD_BOT_TOKEN）"
+    echo "   跳过网关启动，仅运行 Web Dashboard"
+fi
+
 # 注册优雅关闭处理函数
 cleanup() {
     echo ""
