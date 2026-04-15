@@ -82,6 +82,39 @@ EOF
     fi
 fi
 
+# 如果设置了 Gemini API Key，切换到 Gemini 模型
+if [ -n "$GEMINI_API_KEY" ]; then
+    echo "   检测到 Gemini API Key，切换到 Gemini 模型..."
+    GEMINI_MODEL_NAME="${GEMINI_MODEL:-gemini-2.5-flash}"
+    
+    if [ -f "$CONFIG_FILE" ]; then
+        echo "   更新 config.yaml 为 Gemini 配置..."
+        # 创建新的 config.yaml 使用 Gemini
+        cat > "$CONFIG_FILE" << EOF
+model:
+  provider: gemini
+  name: $GEMINI_MODEL_NAME
+  temperature: 0.7
+  max_tokens: 8192
+
+# Gemini API 配置
+env:
+  GEMINI_API_KEY: ${GEMINI_API_KEY}
+EOF
+        echo "   ✅ Gemini 模型配置完成: $GEMINI_MODEL_NAME"
+    else
+        echo "   创建 Gemini config.yaml..."
+        cat > "$CONFIG_FILE" << EOF
+model:
+  provider: gemini
+  name: $GEMINI_MODEL_NAME
+  temperature: 0.7
+  max_tokens: 8192
+EOF
+        echo "   ✅ 已创建 Gemini config.yaml"
+    fi
+fi
+
 # 方案3: 注入环境变量到 .env 文件（实时自动持久化）
 echo "⚙️  注入环境变量配置..."
 ENV_FILE="/data/.hermes/.env"
