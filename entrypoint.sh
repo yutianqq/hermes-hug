@@ -55,8 +55,31 @@ fi
 # 如果环境变量设置了模型，更新 config.yaml
 if [ -n "$OPENROUTER_MODEL" ]; then
     echo "   更新模型配置: $OPENROUTER_MODEL"
-    # 使用 sed 或创建新的 config.yaml
-    sed -i "s/name: .*/name: $OPENROUTER_MODEL/" "$CONFIG_FILE" 2>/dev/null || true
+    
+    # 检查 config.yaml 是否存在
+    if [ -f "$CONFIG_FILE" ]; then
+        echo "   找到 config.yaml，更新模型名称..."
+        # 使用 sed 更新模型名称（处理 YAML 格式）
+        sed -i "s/^  name: .*/  name: $OPENROUTER_MODEL/" "$CONFIG_FILE" 2>/dev/null || true
+        
+        # 验证更新是否成功
+        if grep -q "name: $OPENROUTER_MODEL" "$CONFIG_FILE"; then
+            echo "   ✅ 模型配置更新成功"
+        else
+            echo "   ⚠️ 模型配置可能未更新，当前内容："
+            grep "name:" "$CONFIG_FILE" | head -1
+        fi
+    else
+        echo "   创建新的 config.yaml..."
+        cat > "$CONFIG_FILE" << EOF
+model:
+  provider: openrouter
+  name: $OPENROUTER_MODEL
+  temperature: 0.7
+  max_tokens: 4096
+EOF
+        echo "   ✅ 已创建 config.yaml"
+    fi
 fi
 
 # 方案3: 注入环境变量到 .env 文件（实时自动持久化）
@@ -93,9 +116,17 @@ for var in "${PERSISTENT_VARS[@]}"; do
     fi
 done
 
-# 调试：显示已写入的环境变量
-echo "   环境变量详情："
-cat "$ENV_FILE"
+# 调试：显示已写入的环境变量（隐藏敏感信息）
+echo "   环境变量详情（已脱敏）："
+while IFS='=' read -r key value; do
+    if [[ "$key" == *"_API_KEY"* ]] || [[ "$key" == *"_TOKEN"* ]] || [[ "$key" == *"_SECRET"* ]]; then
+        # 敏感字段只显示前8位
+        masked_value="${value:0:8}..."
+        echo "   $key=$masked_value"
+    else
+        echo "   $key=$value"
+    fi
+done < "$ENV_FILE"
 
 # 标记自动注入（用于区分）
 echo "# Auto-injected by entrypoint.sh" >> "$ENV_FILE"
