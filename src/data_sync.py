@@ -18,6 +18,15 @@ from typing import Optional, Dict, List
 from huggingface_hub import HfApi, hf_hub_download, upload_folder
 from loguru import logger
 
+# 文件监控（可选）
+try:
+    from watchdog.observers import Observer
+    from watchdog.events import FileSystemEventHandler
+    WATCHDOG_AVAILABLE = True
+except ImportError:
+    WATCHDOG_AVAILABLE = False
+    logger.warning("watchdog not installed, file change detection disabled")
+
 
 class DatasetManager:
     """Manages data synchronization with Hugging Face Dataset"""
@@ -223,11 +232,61 @@ class DatasetManager:
         logger.success("Data restoration completed")
 
 
+class ConfigFileHandler(FileSystemEventHandler):
+    """配置文件变化处理器 - 实时同步到 Dataset 并触发重载"""
+    
+    def __init__(self, manager: DatasetManager):
+        self.manager = manager
+        self.last_backup_time = 0
+        self.backup_cooldown = 5  # 5秒内不重复备份
+        
+    def on_modified(self, event):
+        """文件被修改时触发"""
+        if event.is_directory:
+            return
+            
+        # 只关注关键配置文件
+        watched_files = ['config.yaml', '.env', 'auth.json']
+        if any(event.src_path.endswith(f) for f in watched_files):
+            current_time = time.time()
+            if current_time - self.last_backup_time > self.backup_cooldown:
+                logger.info(f"Config file changed: {event.src_path}")
+                logger.info("Triggering immediate backup...")
+                try:
+                    self.manager.upload_to_dataset()
+                    self.last_backup_time = current_time
+                    logger.success("Immediate backup completed")
+                    
+                    # 尝试触发 Hermes 配置重载
+                    self._trigger_reload()
+                    
+                except Exception as e:
+                    logger.error(f"Immediate backup failed: {e}")
+    
+    def _trigger_reload(self):
+        """尝试触发 Hermes 配置重载"""
+        try:
+            import subprocess
+            result = subprocess.run(
+                ['hermes', 'config', 'reload'],
+                capture_output=True,
+                text=True,
+                timeout=10
+            )
+            if result.returncode == 0:
+                logger.success("Hermes configuration reloaded successfully")
+            else:
+                logger.warning(f"Config reload may require manual restart: {result.stderr}")
+        except Exception as e:
+            logger.warning(f"Could not auto-reload config: {e}")
+            logger.info("Please restart the Space to apply new configuration")
+
+
 def run_daemon():
-    """后台守护进程模式 - 定期同步"""
+    """后台守护进程模式 - 定期同步 + 实时文件监听"""
     logger.info("Starting data sync daemon...")
     
-    sync_interval = int(os.environ.get('SYNC_INTERVAL', '300'))  # 默认5分钟
+    sync_interval = int(os.environ.get('SYNC_INTERVAL', '60'))  # 默认60秒（实时模式）
     manager = DatasetManager()
     
     if not manager.validate():
@@ -236,16 +295,41 @@ def run_daemon():
     
     logger.info(f"Sync interval: {sync_interval} seconds")
     
-    while True:
+    # 如果 watchdog 可用，启动文件监听
+    observer = None
+    if WATCHDOG_AVAILABLE:
         try:
-            time.sleep(sync_interval)
-            logger.info("Performing scheduled backup...")
-            manager.upload_to_dataset()
-        except KeyboardInterrupt:
-            logger.info("Daemon stopped")
-            break
+            logger.info("Starting file watcher for real-time sync...")
+            event_handler = ConfigFileHandler(manager)
+            observer = Observer()
+            observer.schedule(event_handler, str(manager.hermes_home), recursive=False)
+            observer.start()
+            logger.success("File watcher started - config changes will trigger immediate backup")
         except Exception as e:
-            logger.error(f"Sync error: {e}")
+            logger.error(f"Failed to start file watcher: {e}")
+            logger.warning("Falling back to scheduled sync only")
+            observer = None
+    else:
+        logger.warning("Watchdog not available, using scheduled sync only")
+    
+    try:
+        while True:
+            try:
+                time.sleep(sync_interval)
+                logger.info("Performing scheduled backup...")
+                manager.upload_to_dataset()
+            except KeyboardInterrupt:
+                logger.info("Daemon stopped")
+                break
+            except Exception as e:
+                logger.error(f"Sync error: {e}")
+    finally:
+        # 清理文件监听器
+        if observer:
+            logger.info("Stopping file watcher...")
+            observer.stop()
+            observer.join()
+            logger.info("File watcher stopped")
 
 
 def main():

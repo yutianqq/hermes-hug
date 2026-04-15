@@ -26,15 +26,60 @@ if [ -n "$HF_DATASET_REPO" ]; then
     }
 fi
 
-# 设置同步间隔（默认5分钟）
-SYNC_INTERVAL=${SYNC_INTERVAL:-300}
-echo "🔄 数据同步间隔: ${SYNC_INTERVAL}秒"
+# 方案3: 注入环境变量到 .env 文件（实时自动持久化）
+echo "⚙️  注入环境变量配置..."
+ENV_FILE="/data/.hermes/.env"
+
+# 创建或更新 .env 文件
+mkdir -p /data/.hermes
+
+# 定义需要持久化的环境变量列表
+PERSISTENT_VARS=(
+    "OPENROUTER_API_KEY"
+    "OPENROUTER_MODEL"
+    "OPENROUTER_APP_NAME"
+    "TELEGRAM_BOT_TOKEN"
+    "DISCORD_BOT_TOKEN"
+    "DISCORD_CLIENT_ID"
+    "SLACK_BOT_TOKEN"
+    "SLACK_SIGNING_SECRET"
+    "WHATSAPP_BUSINESS_ID"
+    "WHATSAPP_PHONE_NUMBER"
+    "WHATSAPP_ACCESS_TOKEN"
+    "HF_TOKEN"
+    "HF_DATASET_REPO"
+)
+
+# 写入环境变量到 .env 文件（如果它们存在）
+> "$ENV_FILE"  # 清空或创建文件
+for var in "${PERSISTENT_VARS[@]}"; do
+    if [ -n "${!var}" ]; then
+        echo "${var}=${!var}" >> "$ENV_FILE"
+    fi
+done
+
+# 标记自动注入（用于区分）
+echo "# Auto-injected by entrypoint.sh" >> "$ENV_FILE"
+echo "# Timestamp: $(date -Iseconds)" >> "$ENV_FILE"
+
+echo "   ✅ 已写入 $(grep -c '=' "$ENV_FILE" | head -1) 个环境变量到 $ENV_FILE"
+
+# 设置同步间隔为60秒（实时同步）
+SYNC_INTERVAL=${SYNC_INTERVAL:-60}
+echo "🔄 数据同步间隔: ${SYNC_INTERVAL}秒（实时模式）"
 
 # 启动后台数据同步服务（守护进程模式）
 echo "🔄 启动数据同步服务..."
 python -m src.data_sync daemon &
 SYNC_PID=$!
 echo "   同步服务 PID: $SYNC_PID"
+
+# 尝试重载配置（如果存在）
+echo "🔄 检查配置重载..."
+if [ -f /data/.hermes/config.yaml ]; then
+    echo "   发现已有配置，尝试重载..."
+    hermes config check 2>/dev/null || echo "   配置检查完成"
+fi
 
 # 启动消息网关（如果配置了平台）
 echo "📡 检查并启动消息网关..."
@@ -55,6 +100,14 @@ else
     echo "   未检测到 Gateway 配置（缺少 TELEGRAM_BOT_TOKEN 或 DISCORD_BOT_TOKEN）"
     echo "   跳过网关启动，仅运行 Web Dashboard"
 fi
+
+# 提示用户配置重载方式
+echo ""
+echo "💡 配置变更提示："
+echo "   在 WebUI 中修改配置后，系统会自动备份到 Dataset"
+echo "   配置将在下次 Space 重启时自动生效"
+echo "   如需立即生效，请在 WebUI 中使用 /reload 命令或重启 Space"
+echo ""
 
 # 注册优雅关闭处理函数
 cleanup() {
