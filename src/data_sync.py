@@ -265,21 +265,9 @@ class ConfigFileHandler(FileSystemEventHandler):
     
     def _trigger_reload(self):
         """尝试触发 Hermes 配置重载"""
-        try:
-            import subprocess
-            result = subprocess.run(
-                ['hermes', 'config', 'reload'],
-                capture_output=True,
-                text=True,
-                timeout=10
-            )
-            if result.returncode == 0:
-                logger.success("Hermes configuration reloaded successfully")
-            else:
-                logger.warning(f"Config reload may require manual restart: {result.stderr}")
-        except Exception as e:
-            logger.warning(f"Could not auto-reload config: {e}")
-            logger.info("Please restart the Space to apply new configuration")
+        # 注意：Hermes 目前没有 config reload 命令
+        # 配置将在下次 Space 重启时自动生效
+        logger.info("Configuration saved. Please restart Space to apply changes immediately.")
 
 
 def run_daemon():

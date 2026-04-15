@@ -46,8 +46,7 @@ PERSISTENT_VARS=(
     "WHATSAPP_BUSINESS_ID"
     "WHATSAPP_PHONE_NUMBER"
     "WHATSAPP_ACCESS_TOKEN"
-    "HF_TOKEN"
-    "HF_DATASET_REPO"
+    # 注意：HF_TOKEN 和 HF_DATASET_REPO 不写入 .env，避免 Dataset 备份敏感信息
 )
 
 # 写入环境变量到 .env 文件（如果它们存在）
