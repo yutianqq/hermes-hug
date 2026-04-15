@@ -43,6 +43,7 @@ WORKDIR /app
 # 复制应用代码
 COPY src/ /app/src/
 COPY entrypoint.sh /app/
+COPY config/config.yaml /data/.hermes/config.yaml
 
 # 创建数据目录
 RUN mkdir -p /data/.hermes && \
