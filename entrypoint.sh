@@ -40,11 +40,17 @@ echo "   同步服务 PID: $SYNC_PID"
 echo "📡 检查并启动消息网关..."
 if [ -n "$TELEGRAM_BOT_TOKEN" ] || [ -n "$DISCORD_BOT_TOKEN" ]; then
     echo "   检测到 Gateway 配置，启动网关..."
-    hermes gateway start &
+    # 使用 'run' 而不是 'start'，因为容器中没有 systemd
+    hermes gateway run &
     GATEWAY_PID=$!
     echo "   网关服务 PID: $GATEWAY_PID"
-    sleep 2
-    hermes gateway status || echo "   网关状态检查失败，将继续运行"
+    sleep 3
+    # 检查网关进程是否还在运行
+    if kill -0 $GATEWAY_PID 2>/dev/null; then
+        echo "   ✅ 网关启动成功"
+    else
+        echo "   ⚠️ 网关可能启动失败，请检查配置"
+    fi
 else
     echo "   未检测到 Gateway 配置（缺少 TELEGRAM_BOT_TOKEN 或 DISCORD_BOT_TOKEN）"
     echo "   跳过网关启动，仅运行 Web Dashboard"
