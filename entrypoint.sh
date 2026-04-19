@@ -1,6 +1,6 @@
 #!/bin/bash
 # Entrypoint script for Hermes Agent on Hugging Face Spaces
-# 支持多层级模型配置：Providers + Delegation + Auxiliary
+# 支持多供应商自动检测 + 分层模型配置
 
 set -e
 
@@ -28,27 +28,36 @@ if [ -n "$HF_DATASET_REPO" ]; then
 fi
 
 # ==================== 模型配置系统 ====================
-# 基于 Hermes Agent 标准配置格式 (config.yaml.txt)
-# 1. providers    - API 密钥与基础 URL
-# 2. delegation   - 委派模型 (primary, coder)
-# 3. auxiliary    - 辅助模型 (summarizer, utility)
-# 4. system       - 系统运行参数
-# 5. ui           - 界面与交互配置
+# Hermes Agent 真正读取的配置格式：
+#   model:
+#     provider: <provider_name>
+#     name: <model_id>
+#     temperature: 0.7
+#     max_tokens: 4096
+#
+# API Key 通过环境变量传递（Hermes 自动读取）：
+#   GEMINI_API_KEY, NVIDIA_API_KEY, OPENROUTER_API_KEY 等
+#
+# 辅助模型（Auxiliary）由 Hermes 内部自动检测：
+#   - Vision: 自动选择活跃供应商的视觉模型
+#   - Auxiliary: 自动选择轻量模型用于摘要/工具
 
-echo "🤖 配置多层级模型系统..."
+echo "🤖 配置模型供应商..."
 
-# ---- 供应商定义 ----
+# 定义供应商和默认模型的映射
+# 注意：模型 ID 必须是 Hermes 能直接调用的有效 ID
 declare -A PROVIDER_MODELS=(
     ["nvidia"]="minimaxai/minimax-m2.7"
     ["siliconflow"]="Pro/moonshotai/Kimi-K2.5"
     ["openai"]="gpt-4o"
     ["anthropic"]="claude-3-5-sonnet-20241022"
     ["google"]="gemini-2.0-flash"
-    ["gemini"]="gemini-2.0-flash"
-    ["openrouter"]="openrouter/free"
+    ["gemini"]="gemini-2.5-flash"
+    ["openrouter"]="meta-llama/llama-3.1-8b-instruct:free"
     ["longcat"]="LongCat-Flash-Thinking-2601"
 )
 
+# 定义供应商和 API Key 环境变量的映射
 declare -A PROVIDER_API_KEYS=(
     ["nvidia"]="NVIDIA_API_KEY"
     ["siliconflow"]="SILICONFLOW_API_KEY"
@@ -60,23 +69,15 @@ declare -A PROVIDER_API_KEYS=(
     ["longcat"]="LONGCAT_API_KEY"
 )
 
-declare -A PROVIDER_BASE_URLS=(
-    ["nvidia"]="https://integrate.api.nvidia.com/v1"
-    ["siliconflow"]="https://api.siliconflow.cn/v1"
-    ["openai"]="https://api.openai.com/v1"
-    ["anthropic"]="https://api.anthropic.com/v1"
-    ["google"]="https://generativelanguage.googleapis.com"
-    ["gemini"]="https://generativelanguage.googleapis.com"
-    ["openrouter"]="https://openrouter.ai/api/v1"
-    ["longcat"]="https://api.longcat.chat/openai"
-)
-
-# ---- Primary 检测 (主对话模型) ----
+# 检测 Primary Provider (主对话模型)
 detect_primary_provider() {
+    # 优先级1: 手动指定 MODEL_PROVIDER + MODEL_NAME
     if [ -n "$MODEL_PROVIDER" ] && [ -n "$MODEL_NAME" ]; then
         echo "manual:$MODEL_PROVIDER:$MODEL_NAME"
         return
     fi
+    
+    # 优先级2: 根据 API Key 自动检测
     for provider in nvidia siliconflow openai anthropic google openrouter longcat; do
         api_key_var="${PROVIDER_API_KEYS[$provider]}"
         if [ -n "${!api_key_var}" ]; then
@@ -88,125 +89,114 @@ detect_primary_provider() {
             return
         fi
     done
+    
+    # 优先级3: 检查 GEMINI_API_KEY
     if [ -n "$GEMINI_API_KEY" ]; then
         echo "auto:gemini:${PROVIDER_MODELS[gemini]}"
         return
     fi
+    
+    # 优先级4: 默认使用 nvidia
     echo "default:nvidia:${PROVIDER_MODELS[nvidia]}"
 }
 
-# ---- Coder 检测 (代码生成模型) ----
-detect_code_provider() {
-    if [ -n "$CODE_PROVIDER" ] && [ -n "$CODE_MODEL" ]; then
-        echo "$CODE_PROVIDER:$CODE_MODEL"
-        return
-    fi
-    if [ -n "$SILICONFLOW_API_KEY" ]; then
-        echo "siliconflow:Pro/moonshotai/Kimi-K2.5"
-        return
-    fi
-    if [ -n "$OPENROUTER_API_KEY" ]; then
-        echo "openrouter:moonshotai/kimi-k2.5"
-        return
-    fi
-    echo "$1:$2"
-}
-
-# ---- Auxiliary 检测 (辅助任务模型) ----
-detect_auxiliary_provider() {
-    if [ -n "$AUX_PROVIDER" ] && [ -n "$AUX_MODEL" ]; then
-        echo "$AUX_PROVIDER:$AUX_MODEL"
-        return
-    fi
-    if [ -n "$OPENROUTER_API_KEY" ]; then
-        echo "openrouter:google/gemini-3-flash-preview"
-        return
-    fi
-    if [ -n "$GEMINI_API_KEY" ] || [ -n "$GOOGLE_API_KEY" ]; then
-        echo "google:gemini-3-flash-preview"
-        return
-    fi
-    echo "$1:$2"
-}
-
-# ---- 执行检测 ----
+# 执行检测
 echo ""
 echo "📋 模型配置检测："
 echo "────────────────────────────────────────"
 
 PRIMARY_DETECTED=$(detect_primary_provider)
 IFS=':' read -r PRIMARY_MODE PRIMARY_PROVIDER PRIMARY_MODEL <<< "$PRIMARY_DETECTED"
-echo "🎯 Primary (主对话): $PRIMARY_PROVIDER/$PRIMARY_MODEL (模式: $PRIMARY_MODE)"
+echo "🎯 Main Provider: $PRIMARY_PROVIDER/$PRIMARY_MODEL (模式: $PRIMARY_MODE)"
 
-CODE_DETECTED=$(detect_code_provider "$PRIMARY_PROVIDER" "$PRIMARY_MODEL")
-IFS=':' read -r CODE_PROVIDER_NAME CODE_MODEL <<< "$CODE_DETECTED"
-echo "💻 Coder  (代码生成): $CODE_PROVIDER_NAME/$CODE_MODEL"
+# 代码生成模型（用于 Delegation Coder）
+if [ -n "$SILICONFLOW_API_KEY" ]; then
+    CODER_PROVIDER="siliconflow"
+    CODER_MODEL="Pro/moonshotai/Kimi-K2.5"
+elif [ -n "$OPENROUTER_API_KEY" ]; then
+    CODER_PROVIDER="openrouter"
+    CODER_MODEL="moonshotai/kimi-k2.5"
+else
+    CODER_PROVIDER="$PRIMARY_PROVIDER"
+    CODER_MODEL="$PRIMARY_MODEL"
+fi
+echo "💻 Coder Model: $CODER_PROVIDER/$CODER_MODEL"
 
-AUX_DETECTED=$(detect_auxiliary_provider "$PRIMARY_PROVIDER" "$PRIMARY_MODEL")
-IFS=':' read -r AUX_PROVIDER_NAME AUX_MODEL <<< "$AUX_DETECTED"
-echo "⚡ Auxiliary (辅助): $AUX_PROVIDER_NAME/$AUX_MODEL"
+# 辅助模型（用于 Auxiliary）
+if [ -n "$GEMINI_API_KEY" ] || [ -n "$GOOGLE_API_KEY" ]; then
+    AUX_PROVIDER="google"
+    AUX_MODEL="gemini-2.0-flash"
+elif [ -n "$OPENROUTER_API_KEY" ]; then
+    AUX_PROVIDER="openrouter"
+    AUX_MODEL="google/gemini-3-flash-preview"
+else
+    AUX_PROVIDER="$PRIMARY_PROVIDER"
+    AUX_MODEL="$PRIMARY_MODEL"
+fi
+echo "⚡ Auxiliary Model: $AUX_PROVIDER/$AUX_MODEL"
 
 echo "────────────────────────────────────────"
 
 # ==================== 生成 config.yaml ====================
+# 使用 Hermes Agent 真正读取的格式：model.provider + model.name
 CONFIG_FILE="/data/.hermes/config.yaml"
-echo "📝 生成 config.yaml (标准格式)..."
 
-cat > "$CONFIG_FILE" << YAMLEOF
-# Hermes Agent 核心配置文件
+echo "📝 生成 config.yaml..."
+
+cat > "$CONFIG_FILE" << EOF
+# Hermes Agent Configuration
 # Generated by entrypoint.sh at $(date -Iseconds)
 
-# 1. 供应商配置 (API 密钥与基础 URL)
-providers:
-$(if [ -n "$NVIDIA_API_KEY" ]; then echo "  nvidia:"; echo "    api_key: \"$NVIDIA_API_KEY\""; echo "    base_url: \"${PROVIDER_BASE_URLS[nvidia]}\""; fi)
-$(if [ -n "$SILICONFLOW_API_KEY" ]; then echo "  siliconflow:"; echo "    api_key: \"$SILICONFLOW_API_KEY\""; echo "    base_url: \"${PROVIDER_BASE_URLS[siliconflow]}\""; fi)
-$(if [ -n "$OPENAI_API_KEY" ]; then echo "  openai:"; echo "    api_key: \"$OPENAI_API_KEY\""; echo "    base_url: \"${PROVIDER_BASE_URLS[openai]}\""; fi)
-$(if [ -n "$ANTHROPIC_API_KEY" ]; then echo "  anthropic:"; echo "    api_key: \"$ANTHROPIC_API_KEY\""; echo "    base_url: \"${PROVIDER_BASE_URLS[anthropic]}\""; fi)
-$(if [ -n "$GEMINI_API_KEY" ] || [ -n "$GOOGLE_API_KEY" ]; then echo "  gemini:"; echo "    api_key: \"${GEMINI_API_KEY:-$GOOGLE_API_KEY}\""; echo "    base_url: \"${PROVIDER_BASE_URLS[gemini]}\""; fi)
-$(if [ -n "$OPENROUTER_API_KEY" ]; then echo "  openrouter:"; echo "    api_key: \"$OPENROUTER_API_KEY\""; echo "    base_url: \"${PROVIDER_BASE_URLS[openrouter]}\""; fi)
-$(if [ -n "$LONGCAT_API_KEY" ]; then echo "  longcat:"; echo "    api_key: \"$LONGCAT_API_KEY\""; echo "    base_url: \"${PROVIDER_BASE_URLS[longcat]}\""; fi)
+# 主模型配置 - Hermes 直接读取此配置
+model:
+  provider: $PRIMARY_PROVIDER
+  name: $PRIMARY_MODEL
+  temperature: 0.7
+  max_tokens: 4096
+  top_p: 0.9
+  frequency_penalty: 0.0
+  presence_penalty: 0.0
 
-# 2. 委派模型配置 (Delegation - 决定谁来回答问题)
+# Hermes Agent 内部会自动检测以下模型：
+# - Vision: 基于活跃供应商自动选择视觉模型
+# - Auxiliary (summarizer/utility): 基于主供应商自动选择轻量模型
+# - 如果需要手动指定，可通过环境变量设置
+
+terminal:
+  backend: local
+  timeout: 300
+  shell: /bin/bash
+
+display:
+  skin: default
+  show_tool_progress: true
+  show_resume: true
+  spinner: dots
+
+agent:
+  max_iterations: 50
+  approval_mode: ask
+  dangerous_command_approval: ask
+  gateway_timeout: 300
+
+memory:
+  enabled: true
+  provider: local
+
+compression:
+  enabled: true
+  threshold: 4000
+
+cron:
+  enabled: true
+  tick_interval: 60
+
 delegation:
-  primary:
-    provider: "$PRIMARY_PROVIDER"
-    model: "$PRIMARY_MODEL"
-    temperature: 0.7
-    max_tokens: 4096
-    system_prompt: "You are Hermes, a helpful and logical AI assistant."
+  max_subagents: 3
+  reasoning_effort: medium
 
-  coder:
-    provider: "$CODE_PROVIDER_NAME"
-    model: "$CODE_MODEL"
-    temperature: 0.2
-    system_prompt: "You are an expert software engineer with deep knowledge of programming languages, design patterns, and best practices."
-
-# 3. 辅助模型配置 (Auxiliary - 后台任务)
-auxiliary:
-  summarizer:
-    provider: "$AUX_PROVIDER_NAME"
-    model: "$AUX_MODEL"
-    max_tokens: 500
-
-  utility:
-    provider: "$AUX_PROVIDER_NAME"
-    model: "$AUX_MODEL"
-    max_tokens: 1000
-
-# 4. 系统运行参数
-system:
-  debug: false
-  language: "zh-CN"
-  memory_path: "/data/.hermes/memories"
-  skills_path: "/data/.hermes/skills"
-  autosave_interval: 60
-
-# 5. 界面与交互配置
-ui:
-  theme: "dark"
-  show_thought_process: true
-  stream: true
-YAMLEOF
+# Gateway configuration will be auto-detected from environment variables
+EOF
 
 echo "   ✅ 配置文件已生成"
 
@@ -215,11 +205,19 @@ echo "⚙️  注入环境变量到 .env..."
 ENV_FILE="/data/.hermes/.env"
 mkdir -p /data/.hermes
 
+# 定义需要持久化的环境变量
+# API Keys 由 Hermes 自动从环境变量读取，不需要写入 config.yaml
 PERSISTENT_VARS=(
+    # 模型选择
     "MODEL_PROVIDER" "MODEL_NAME"
-    "CODE_PROVIDER" "CODE_MODEL"
-    "AUX_PROVIDER" "AUX_MODEL"
-    "TELEGRAM_BOT_TOKEN" "DISCORD_BOT_TOKEN" "DISCORD_CLIENT_ID"
+    # API Keys - Hermes 自动读取这些
+    "NVIDIA_API_KEY" "SILICONFLOW_API_KEY"
+    "OPENAI_API_KEY" "ANTHROPIC_API_KEY"
+    "GOOGLE_API_KEY" "GEMINI_API_KEY"
+    "OPENROUTER_API_KEY" "LONGCAT_API_KEY"
+    # 网关配置
+    "TELEGRAM_BOT_TOKEN" "TELEGRAM_ALLOWED_USERS"
+    "DISCORD_BOT_TOKEN" "DISCORD_CLIENT_ID"
     "SLACK_BOT_TOKEN" "SLACK_SIGNING_SECRET"
     "WHATSAPP_BUSINESS_ID" "WHATSAPP_PHONE_NUMBER" "WHATSAPP_ACCESS_TOKEN"
 )
@@ -262,9 +260,9 @@ fi
 
 echo ""
 echo "💡 提示："
-echo "   - 在 WebUI 的 Delegation 菜单可查看 primary/coder 模型配置"
-echo "   - 在 WebUI 的 Auxiliary 菜单可查看 summarizer/utility 模型配置"
-echo "   - 如需修改模型，在 Space Settings 设置环境变量即可"
+echo "   - 模型配置: $PRIMARY_PROVIDER/$PRIMARY_MODEL"
+echo "   - 在 WebUI 的 Config 页面可查看和修改完整配置"
+echo "   - 如需切换模型，设置 MODEL_PROVIDER 和 MODEL_NAME 环境变量"
 echo ""
 
 # 优雅关闭
