@@ -35,7 +35,7 @@ echo "🤖 配置模型供应商..."
 
 # 定义供应商和模型的映射
 declare -A PROVIDER_MODELS=(
-    ["nvidia"]="nvidia/minimaxai/minimax-m2.7"
+    ["nvidia"]="minimaxai/minimax-m2.7"
     ["siliconflow"]="Pro/moonshotai/Kimi-K2.5"
     ["openai"]="gpt-4o"
     ["anthropic"]="claude-3-5-sonnet-20241022"
@@ -276,4 +276,4 @@ echo ""
 
 # 启动 Hermes Web Dashboard
 # 注意： Hermes v0.9.0 使用 'dashboard' 命令而非 'web' 命令
-exec hermes dashboard --host 0.0.0.0 --port 7860 --no-open
+exec hermes dashboard --host 0.0.0.0 --port 7860 --no-open --insecure
