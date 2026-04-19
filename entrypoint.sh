@@ -26,14 +26,77 @@ if [ -n "$HF_DATASET_REPO" ]; then
     }
 fi
 
+# 模型配置优先级（从高到低）：
+# 1. MODEL_PROVIDER + MODEL_NAME 环境变量（手动指定）
+# 2. 特定供应商 API Key 环境变量（自动检测）
+# 3. 默认使用 nvidia/minimaxai/minimax-m2.7
+
+echo "🤖 配置模型供应商..."
+
+# 定义供应商和模型的映射
+declare -A PROVIDER_MODELS=(
+    ["nvidia"]="nvidia/minimaxai/minimax-m2.7"
+    ["siliconflow"]="Pro/moonshotai/Kimi-K2.5"
+    ["openai"]="gpt-4o"
+    ["anthropic"]="claude-3-5-sonnet-20241022"
+    ["google"]="gemini-2.0-flash"
+    ["openrouter"]="openrouter/free"
+    ["longcat"]="LongCat-Flash-Thinking-2601"
+)
+
+# 定义供应商和 API Key 的映射
+declare -A PROVIDER_API_KEYS=(
+    ["nvidia"]="NVIDIA_API_KEY"
+    ["siliconflow"]="SILICONFLOW_API_KEY"
+    ["openai"]="OPENAI_API_KEY"
+    ["anthropic"]="ANTHROPIC_API_KEY"
+    ["google"]="GOOGLE_API_KEY"
+    ["openrouter"]="OPENROUTER_API_KEY"
+    ["longcat"]="LONGCAT_API_KEY"
+)
+
+# 自动检测供应商的函数
+detect_provider() {
+    # 优先级1: 检查是否手动指定了 MODEL_PROVIDER
+    if [ -n "$MODEL_PROVIDER" ] && [ -n "$MODEL_NAME" ]; then
+        echo "manual:$MODEL_PROVIDER:$MODEL_NAME"
+        return
+    fi
+    
+    # 优先级2: 根据 API Key 自动检测
+    for provider in nvidia siliconflow openai anthropic google openrouter longcat; do
+        api_key_var="${PROVIDER_API_KEYS[$provider]}"
+        if [ -n "${!api_key_var}" ]; then
+            # 如果手动指定了 MODEL_NAME 但没指定 MODEL_PROVIDER
+            if [ -n "$MODEL_NAME" ]; then
+                echo "auto:$provider:$MODEL_NAME"
+            else
+                echo "auto:$provider:${PROVIDER_MODELS[$provider]}"
+            fi
+            return
+        fi
+    done
+    
+    # 优先级3: 默认使用 nvidia
+    echo "default:nvidia:${PROVIDER_MODELS[nvidia]}"
+}
+
+# 执行检测
+DETECTED=$(detect_provider)
+IFS=':' read -r DETECTION_MODE SELECTED_PROVIDER SELECTED_MODEL <<< "$DETECTED"
+
+echo "   检测模式: $DETECTION_MODE"
+echo "   供应商: $SELECTED_PROVIDER"
+echo "   模型: $SELECTED_MODEL"
+
 # 检查并创建默认 config.yaml（如果没有）
 CONFIG_FILE="/data/.hermes/config.yaml"
 if [ ! -f "$CONFIG_FILE" ]; then
     echo "📝 创建默认配置文件..."
-    cat > "$CONFIG_FILE" << 'EOF'
+    cat > "$CONFIG_FILE" << EOF
 model:
-  provider: openrouter
-  name: openrouter/free
+  provider: $SELECTED_PROVIDER
+  name: $SELECTED_MODEL
   temperature: 0.7
   max_tokens: 4096
 
@@ -52,68 +115,18 @@ EOF
     echo "   ✅ 已创建默认 config.yaml"
 fi
 
-# 如果环境变量设置了模型，更新 config.yaml
-if [ -n "$OPENROUTER_MODEL" ]; then
-    echo "   更新模型配置: $OPENROUTER_MODEL"
-    
-    # 检查 config.yaml 是否存在
-    if [ -f "$CONFIG_FILE" ]; then
-        echo "   找到 config.yaml，更新模型名称..."
-        # 使用 sed 更新模型名称（处理 YAML 格式）
-        sed -i "s/^  name: .*/  name: $OPENROUTER_MODEL/" "$CONFIG_FILE" 2>/dev/null || true
-        
-        # 验证更新是否成功
-        if grep -q "name: $OPENROUTER_MODEL" "$CONFIG_FILE"; then
-            echo "   ✅ 模型配置更新成功"
-        else
-            echo "   ⚠️ 模型配置可能未更新，当前内容："
-            grep "name:" "$CONFIG_FILE" | head -1
-        fi
-    else
-        echo "   创建新的 config.yaml..."
-        cat > "$CONFIG_FILE" << EOF
-model:
-  provider: openrouter
-  name: $OPENROUTER_MODEL
-  temperature: 0.7
-  max_tokens: 4096
-EOF
-        echo "   ✅ 已创建 config.yaml"
-    fi
+# 如果配置文件存在，更新模型配置
+echo "🔄 更新模型配置..."
+if [ -f "$CONFIG_FILE" ]; then
+    # 使用 sed 更新 provider
+    sed -i "s/^  provider: .*/  provider: $SELECTED_PROVIDER/" "$CONFIG_FILE" 2>/dev/null || true
+    # 使用 sed 更新 model name
+    sed -i "s/^  name: .*/  name: $SELECTED_MODEL/" "$CONFIG_FILE" 2>/dev/null || true
+    echo "   ✅ 模型配置已更新为 $SELECTED_PROVIDER/$SELECTED_MODEL"
 fi
 
-# 如果设置了 Gemini API Key，切换到 Gemini 模型
-if [ -n "$GEMINI_API_KEY" ]; then
-    echo "   检测到 Gemini API Key，切换到 Gemini 模型..."
-    GEMINI_MODEL_NAME="${GEMINI_MODEL:-gemini-2.5-flash}"
-    
-    if [ -f "$CONFIG_FILE" ]; then
-        echo "   更新 config.yaml 为 Gemini 配置..."
-        # 创建新的 config.yaml 使用 Gemini
-        cat > "$CONFIG_FILE" << EOF
-model:
-  provider: gemini
-  name: $GEMINI_MODEL_NAME
-  temperature: 0.7
-  max_tokens: 8192
-
-# Gemini API 配置
-env:
-  GEMINI_API_KEY: ${GEMINI_API_KEY}
-EOF
-        echo "   ✅ Gemini 模型配置完成: $GEMINI_MODEL_NAME"
-    else
-        echo "   创建 Gemini config.yaml..."
-        cat > "$CONFIG_FILE" << EOF
-model:
-  provider: gemini
-  name: $GEMINI_MODEL_NAME
-  temperature: 0.7
-  max_tokens: 8192
-EOF
-        echo "   ✅ 已创建 Gemini config.yaml"
-    fi
-fi
+# 注意：模型配置已通过上方的自动检测逻辑处理
+# 如需手动指定，请设置 MODEL_PROVIDER 和 MODEL_NAME 环境变量
 
 # 方案3: 注入环境变量到 .env 文件（实时自动持久化）
 echo "⚙️  注入环境变量配置..."
@@ -124,9 +137,28 @@ mkdir -p /data/.hermes
 
 # 定义需要持久化的环境变量列表
 PERSISTENT_VARS=(
+    # 模型供应商配置
+    "MODEL_PROVIDER"
+    "MODEL_NAME"
+    # NVIDIA
+    "NVIDIA_API_KEY"
+    # SiliconFlow
+    "SILICONFLOW_API_KEY"
+    # OpenAI
+    "OPENAI_API_KEY"
+    # Anthropic
+    "ANTHROPIC_API_KEY"
+    # Google/Gemini
+    "GOOGLE_API_KEY"
+    "GEMINI_API_KEY"
+    "GEMINI_MODEL"
+    # OpenRouter
     "OPENROUTER_API_KEY"
     "OPENROUTER_MODEL"
     "OPENROUTER_APP_NAME"
+    # LongCat
+    "LONGCAT_API_KEY"
+    # 消息网关
     "TELEGRAM_BOT_TOKEN"
     "DISCORD_BOT_TOKEN"
     "DISCORD_CLIENT_ID"

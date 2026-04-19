@@ -25,8 +25,9 @@ RUN apt-get update && apt-get install -y \
 COPY requirements.txt /tmp/
 RUN pip install --no-cache-dir -r /tmp/requirements.txt
 
-# 克隆 Hermes Agent 仓库并本地构建前端
-RUN git clone --depth 1 --branch v2026.4.13 https://github.com/NousResearch/hermes-agent.git /tmp/hermes-agent && \
+# 克隆 Hermes Agent 仓库并本地构建前端（使用最新版本）
+# 移除 --branch 参数以始终获取最新代码，配合 --no-cache 确保每次都重新克隆
+RUN git clone --depth 1 https://github.com/NousResearch/hermes-agent.git /tmp/hermes-agent && \
     cd /tmp/hermes-agent/web && \
     npm install && \
     npm run build
