@@ -1,46 +1,66 @@
-# Hermes Agent Configuration
-# Default configuration for Hugging Face Spaces deployment
+# Hermes Agent 核心配置文件
 
-model:
-  provider: nvidia
-  name: nvidia/minimaxai/minimax-m2.7
-  temperature: 0.7
-  max_tokens: 4096
-  top_p: 0.9
-  frequency_penalty: 0.0
-  presence_penalty: 0.0
+# 1. 供应商配置 (API 密钥与基础 URL)
+providers:
+  nvidia:
+    api_key: ""
+    base_url: "https://integrate.api.nvidia.com/v1"
+  siliconflow:
+    api_key: ""
+    base_url: "https://api.siliconflow.cn/v1"
+  openai:
+    api_key: ""
+    base_url: "https://api.openai.com/v1"
+  anthropic:
+    api_key: ""
+    base_url: "https://api.anthropic.com/v1"
+  gemini:
+    api_key: ""
+    base_url: "https://generativelanguage.googleapis.com"
+  openrouter:
+    api_key: ""
+    base_url: "https://openrouter.ai/api/v1"
+  longcat:
+    api_key: ""
+    base_url: "https://api.longcat.chat/openai"
 
-terminal:
-  backend: local
-  timeout: 300
-  shell: /bin/bash
-
-display:
-  skin: default
-  show_tool_progress: true
-  show_resume: true
-  spinner: dots
-
-agent:
-  max_iterations: 50
-  approval_mode: ask
-  dangerous_command_approval: ask
-  gateway_timeout: 300
-
-memory:
-  enabled: true
-  provider: local
-
-compression:
-  enabled: true
-  threshold: 4000
-
-cron:
-  enabled: true
-  tick_interval: 60
-
+# 2. 委派模型配置 (Delegation - 决定谁来回答问题)
 delegation:
-  max_subagents: 3
-  reasoning_effort: medium
+  primary:
+    provider: "nvidia"
+    model: "minimaxai/minimax-m2.7"
+    temperature: 0.7
+    max_tokens: 4096
+    system_prompt: "You are Hermes, a helpful and logical AI assistant."
 
-# Gateway configuration will be auto-detected from environment variables
+  coder:
+    provider: "siliconflow"
+    model: "Pro/moonshotai/Kimi-K2.5"
+    temperature: 0.2
+    system_prompt: "You are an expert software engineer with deep knowledge of programming languages, design patterns, and best practices."
+
+# 3. 辅助模型配置 (Auxiliary - 后台任务)
+auxiliary:
+  summarizer:
+    provider: "openrouter"
+    model: "google/gemini-3-flash-preview"
+    max_tokens: 500
+
+  utility:
+    provider: "openrouter"
+    model: "google/gemini-3-flash-preview"
+    max_tokens: 1000
+
+# 4. 系统运行参数
+system:
+  debug: false
+  language: "zh-CN"
+  memory_path: "/data/.hermes/memories"
+  skills_path: "/data/.hermes/skills"
+  autosave_interval: 60
+
+# 5. 界面与交互配置
+ui:
+  theme: "dark"
+  show_thought_process: true
+  stream: true

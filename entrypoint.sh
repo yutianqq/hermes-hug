@@ -1,5 +1,6 @@
 #!/bin/bash
 # Entrypoint script for Hermes Agent on Hugging Face Spaces
+# 支持多层级模型配置：Providers + Delegation + Auxiliary
 
 set -e
 
@@ -26,48 +27,59 @@ if [ -n "$HF_DATASET_REPO" ]; then
     }
 fi
 
-# 模型配置优先级（从高到低）：
-# 1. MODEL_PROVIDER + MODEL_NAME 环境变量（手动指定）
-# 2. 特定供应商 API Key 环境变量（自动检测）
-# 3. 默认使用 nvidia/minimaxai/minimax-m2.7
+# ==================== 模型配置系统 ====================
+# 基于 Hermes Agent 标准配置格式 (config.yaml.txt)
+# 1. providers    - API 密钥与基础 URL
+# 2. delegation   - 委派模型 (primary, coder)
+# 3. auxiliary    - 辅助模型 (summarizer, utility)
+# 4. system       - 系统运行参数
+# 5. ui           - 界面与交互配置
 
-echo "🤖 配置模型供应商..."
+echo "🤖 配置多层级模型系统..."
 
-# 定义供应商和模型的映射
+# ---- 供应商定义 ----
 declare -A PROVIDER_MODELS=(
     ["nvidia"]="minimaxai/minimax-m2.7"
     ["siliconflow"]="Pro/moonshotai/Kimi-K2.5"
     ["openai"]="gpt-4o"
     ["anthropic"]="claude-3-5-sonnet-20241022"
     ["google"]="gemini-2.0-flash"
+    ["gemini"]="gemini-2.0-flash"
     ["openrouter"]="openrouter/free"
     ["longcat"]="LongCat-Flash-Thinking-2601"
 )
 
-# 定义供应商和 API Key 的映射
 declare -A PROVIDER_API_KEYS=(
     ["nvidia"]="NVIDIA_API_KEY"
     ["siliconflow"]="SILICONFLOW_API_KEY"
     ["openai"]="OPENAI_API_KEY"
     ["anthropic"]="ANTHROPIC_API_KEY"
     ["google"]="GOOGLE_API_KEY"
+    ["gemini"]="GEMINI_API_KEY"
     ["openrouter"]="OPENROUTER_API_KEY"
     ["longcat"]="LONGCAT_API_KEY"
 )
 
-# 自动检测供应商的函数
-detect_provider() {
-    # 优先级1: 检查是否手动指定了 MODEL_PROVIDER
+declare -A PROVIDER_BASE_URLS=(
+    ["nvidia"]="https://integrate.api.nvidia.com/v1"
+    ["siliconflow"]="https://api.siliconflow.cn/v1"
+    ["openai"]="https://api.openai.com/v1"
+    ["anthropic"]="https://api.anthropic.com/v1"
+    ["google"]="https://generativelanguage.googleapis.com"
+    ["gemini"]="https://generativelanguage.googleapis.com"
+    ["openrouter"]="https://openrouter.ai/api/v1"
+    ["longcat"]="https://api.longcat.chat/openai"
+)
+
+# ---- Primary 检测 (主对话模型) ----
+detect_primary_provider() {
     if [ -n "$MODEL_PROVIDER" ] && [ -n "$MODEL_NAME" ]; then
         echo "manual:$MODEL_PROVIDER:$MODEL_NAME"
         return
     fi
-    
-    # 优先级2: 根据 API Key 自动检测
     for provider in nvidia siliconflow openai anthropic google openrouter longcat; do
         api_key_var="${PROVIDER_API_KEYS[$provider]}"
         if [ -n "${!api_key_var}" ]; then
-            # 如果手动指定了 MODEL_NAME 但没指定 MODEL_PROVIDER
             if [ -n "$MODEL_NAME" ]; then
                 echo "auto:$provider:$MODEL_NAME"
             else
@@ -76,204 +88,204 @@ detect_provider() {
             return
         fi
     done
-    
-    # 优先级3: 默认使用 nvidia
+    if [ -n "$GEMINI_API_KEY" ]; then
+        echo "auto:gemini:${PROVIDER_MODELS[gemini]}"
+        return
+    fi
     echo "default:nvidia:${PROVIDER_MODELS[nvidia]}"
 }
 
-# 执行检测
-DETECTED=$(detect_provider)
-IFS=':' read -r DETECTION_MODE SELECTED_PROVIDER SELECTED_MODEL <<< "$DETECTED"
+# ---- Coder 检测 (代码生成模型) ----
+detect_code_provider() {
+    if [ -n "$CODE_PROVIDER" ] && [ -n "$CODE_MODEL" ]; then
+        echo "$CODE_PROVIDER:$CODE_MODEL"
+        return
+    fi
+    if [ -n "$SILICONFLOW_API_KEY" ]; then
+        echo "siliconflow:Pro/moonshotai/Kimi-K2.5"
+        return
+    fi
+    if [ -n "$OPENROUTER_API_KEY" ]; then
+        echo "openrouter:moonshotai/kimi-k2.5"
+        return
+    fi
+    echo "$1:$2"
+}
 
-echo "   检测模式: $DETECTION_MODE"
-echo "   供应商: $SELECTED_PROVIDER"
-echo "   模型: $SELECTED_MODEL"
+# ---- Auxiliary 检测 (辅助任务模型) ----
+detect_auxiliary_provider() {
+    if [ -n "$AUX_PROVIDER" ] && [ -n "$AUX_MODEL" ]; then
+        echo "$AUX_PROVIDER:$AUX_MODEL"
+        return
+    fi
+    if [ -n "$OPENROUTER_API_KEY" ]; then
+        echo "openrouter:google/gemini-3-flash-preview"
+        return
+    fi
+    if [ -n "$GEMINI_API_KEY" ] || [ -n "$GOOGLE_API_KEY" ]; then
+        echo "google:gemini-3-flash-preview"
+        return
+    fi
+    echo "$1:$2"
+}
 
-# 检查并创建默认 config.yaml（如果没有）
+# ---- 执行检测 ----
+echo ""
+echo "📋 模型配置检测："
+echo "────────────────────────────────────────"
+
+PRIMARY_DETECTED=$(detect_primary_provider)
+IFS=':' read -r PRIMARY_MODE PRIMARY_PROVIDER PRIMARY_MODEL <<< "$PRIMARY_DETECTED"
+echo "🎯 Primary (主对话): $PRIMARY_PROVIDER/$PRIMARY_MODEL (模式: $PRIMARY_MODE)"
+
+CODE_DETECTED=$(detect_code_provider "$PRIMARY_PROVIDER" "$PRIMARY_MODEL")
+IFS=':' read -r CODE_PROVIDER_NAME CODE_MODEL <<< "$CODE_DETECTED"
+echo "💻 Coder  (代码生成): $CODE_PROVIDER_NAME/$CODE_MODEL"
+
+AUX_DETECTED=$(detect_auxiliary_provider "$PRIMARY_PROVIDER" "$PRIMARY_MODEL")
+IFS=':' read -r AUX_PROVIDER_NAME AUX_MODEL <<< "$AUX_DETECTED"
+echo "⚡ Auxiliary (辅助): $AUX_PROVIDER_NAME/$AUX_MODEL"
+
+echo "────────────────────────────────────────"
+
+# ==================== 生成 config.yaml ====================
 CONFIG_FILE="/data/.hermes/config.yaml"
-if [ ! -f "$CONFIG_FILE" ]; then
-    echo "📝 创建默认配置文件..."
-    cat > "$CONFIG_FILE" << EOF
-model:
-  provider: $SELECTED_PROVIDER
-  name: $SELECTED_MODEL
-  temperature: 0.7
-  max_tokens: 4096
+echo "📝 生成 config.yaml (标准格式)..."
 
-terminal:
-  backend: local
-  timeout: 300
+cat > "$CONFIG_FILE" << YAMLEOF
+# Hermes Agent 核心配置文件
+# Generated by entrypoint.sh at $(date -Iseconds)
 
-display:
-  skin: default
-  show_tool_progress: true
+# 1. 供应商配置 (API 密钥与基础 URL)
+providers:
+$(if [ -n "$NVIDIA_API_KEY" ]; then echo "  nvidia:"; echo "    api_key: \"$NVIDIA_API_KEY\""; echo "    base_url: \"${PROVIDER_BASE_URLS[nvidia]}\""; fi)
+$(if [ -n "$SILICONFLOW_API_KEY" ]; then echo "  siliconflow:"; echo "    api_key: \"$SILICONFLOW_API_KEY\""; echo "    base_url: \"${PROVIDER_BASE_URLS[siliconflow]}\""; fi)
+$(if [ -n "$OPENAI_API_KEY" ]; then echo "  openai:"; echo "    api_key: \"$OPENAI_API_KEY\""; echo "    base_url: \"${PROVIDER_BASE_URLS[openai]}\""; fi)
+$(if [ -n "$ANTHROPIC_API_KEY" ]; then echo "  anthropic:"; echo "    api_key: \"$ANTHROPIC_API_KEY\""; echo "    base_url: \"${PROVIDER_BASE_URLS[anthropic]}\""; fi)
+$(if [ -n "$GEMINI_API_KEY" ] || [ -n "$GOOGLE_API_KEY" ]; then echo "  gemini:"; echo "    api_key: \"${GEMINI_API_KEY:-$GOOGLE_API_KEY}\""; echo "    base_url: \"${PROVIDER_BASE_URLS[gemini]}\""; fi)
+$(if [ -n "$OPENROUTER_API_KEY" ]; then echo "  openrouter:"; echo "    api_key: \"$OPENROUTER_API_KEY\""; echo "    base_url: \"${PROVIDER_BASE_URLS[openrouter]}\""; fi)
+$(if [ -n "$LONGCAT_API_KEY" ]; then echo "  longcat:"; echo "    api_key: \"$LONGCAT_API_KEY\""; echo "    base_url: \"${PROVIDER_BASE_URLS[longcat]}\""; fi)
 
-agent:
-  max_iterations: 50
-  approval_mode: ask
-EOF
-    echo "   ✅ 已创建默认 config.yaml"
-fi
+# 2. 委派模型配置 (Delegation - 决定谁来回答问题)
+delegation:
+  primary:
+    provider: "$PRIMARY_PROVIDER"
+    model: "$PRIMARY_MODEL"
+    temperature: 0.7
+    max_tokens: 4096
+    system_prompt: "You are Hermes, a helpful and logical AI assistant."
 
-# 如果配置文件存在，更新模型配置
-echo "🔄 更新模型配置..."
-if [ -f "$CONFIG_FILE" ]; then
-    # 使用 sed 更新 provider
-    sed -i "s/^  provider: .*/  provider: $SELECTED_PROVIDER/" "$CONFIG_FILE" 2>/dev/null || true
-    # 使用 sed 更新 model name
-    sed -i "s/^  name: .*/  name: $SELECTED_MODEL/" "$CONFIG_FILE" 2>/dev/null || true
-    echo "   ✅ 模型配置已更新为 $SELECTED_PROVIDER/$SELECTED_MODEL"
-fi
+  coder:
+    provider: "$CODE_PROVIDER_NAME"
+    model: "$CODE_MODEL"
+    temperature: 0.2
+    system_prompt: "You are an expert software engineer with deep knowledge of programming languages, design patterns, and best practices."
 
-# 注意：模型配置已通过上方的自动检测逻辑处理
-# 如需手动指定，请设置 MODEL_PROVIDER 和 MODEL_NAME 环境变量
+# 3. 辅助模型配置 (Auxiliary - 后台任务)
+auxiliary:
+  summarizer:
+    provider: "$AUX_PROVIDER_NAME"
+    model: "$AUX_MODEL"
+    max_tokens: 500
 
-# 方案3: 注入环境变量到 .env 文件（实时自动持久化）
-echo "⚙️  注入环境变量配置..."
+  utility:
+    provider: "$AUX_PROVIDER_NAME"
+    model: "$AUX_MODEL"
+    max_tokens: 1000
+
+# 4. 系统运行参数
+system:
+  debug: false
+  language: "zh-CN"
+  memory_path: "/data/.hermes/memories"
+  skills_path: "/data/.hermes/skills"
+  autosave_interval: 60
+
+# 5. 界面与交互配置
+ui:
+  theme: "dark"
+  show_thought_process: true
+  stream: true
+YAMLEOF
+
+echo "   ✅ 配置文件已生成"
+
+# ==================== 环境变量注入 ====================
+echo "⚙️  注入环境变量到 .env..."
 ENV_FILE="/data/.hermes/.env"
-
-# 创建或更新 .env 文件
 mkdir -p /data/.hermes
 
-# 定义需要持久化的环境变量列表
 PERSISTENT_VARS=(
-    # 模型供应商配置
-    "MODEL_PROVIDER"
-    "MODEL_NAME"
-    # NVIDIA
-    "NVIDIA_API_KEY"
-    # SiliconFlow
-    "SILICONFLOW_API_KEY"
-    # OpenAI
-    "OPENAI_API_KEY"
-    # Anthropic
-    "ANTHROPIC_API_KEY"
-    # Google/Gemini
-    "GOOGLE_API_KEY"
-    "GEMINI_API_KEY"
-    "GEMINI_MODEL"
-    # OpenRouter
-    "OPENROUTER_API_KEY"
-    "OPENROUTER_MODEL"
-    "OPENROUTER_APP_NAME"
-    # LongCat
-    "LONGCAT_API_KEY"
-    # 消息网关
-    "TELEGRAM_BOT_TOKEN"
-    "DISCORD_BOT_TOKEN"
-    "DISCORD_CLIENT_ID"
-    "SLACK_BOT_TOKEN"
-    "SLACK_SIGNING_SECRET"
-    "WHATSAPP_BUSINESS_ID"
-    "WHATSAPP_PHONE_NUMBER"
-    "WHATSAPP_ACCESS_TOKEN"
-    # 注意：HF_TOKEN 和 HF_DATASET_REPO 不写入 .env，避免 Dataset 备份敏感信息
+    "MODEL_PROVIDER" "MODEL_NAME"
+    "CODE_PROVIDER" "CODE_MODEL"
+    "AUX_PROVIDER" "AUX_MODEL"
+    "TELEGRAM_BOT_TOKEN" "DISCORD_BOT_TOKEN" "DISCORD_CLIENT_ID"
+    "SLACK_BOT_TOKEN" "SLACK_SIGNING_SECRET"
+    "WHATSAPP_BUSINESS_ID" "WHATSAPP_PHONE_NUMBER" "WHATSAPP_ACCESS_TOKEN"
 )
 
-# 写入环境变量到 .env 文件（如果它们存在）
-> "$ENV_FILE"  # 清空或创建文件
+> "$ENV_FILE"
 for var in "${PERSISTENT_VARS[@]}"; do
     if [ -n "${!var}" ]; then
         echo "${var}=${!var}" >> "$ENV_FILE"
-        echo "   ✓ ${var}=${!var:0:20}..."  # 显示前20个字符
-    else
-        echo "   ✗ ${var} is empty or not set"
     fi
 done
 
-# 调试：显示已写入的环境变量（隐藏敏感信息）
-echo "   环境变量详情（已脱敏）："
-while IFS='=' read -r key value; do
-    if [[ "$key" == *"_API_KEY"* ]] || [[ "$key" == *"_TOKEN"* ]] || [[ "$key" == *"_SECRET"* ]]; then
-        # 敏感字段只显示前8位
-        masked_value="${value:0:8}..."
-        echo "   $key=$masked_value"
-    else
-        echo "   $key=$value"
-    fi
-done < "$ENV_FILE"
+echo "   ✅ 已写入 $(grep -c '=' "$ENV_FILE") 个环境变量"
 
-# 标记自动注入（用于区分）
-echo "# Auto-injected by entrypoint.sh" >> "$ENV_FILE"
-echo "# Timestamp: $(date -Iseconds)" >> "$ENV_FILE"
-
-echo "   ✅ 已写入 $(grep -c '=' "$ENV_FILE" | head -1) 个环境变量到 $ENV_FILE"
-
-# 设置同步间隔为60秒（实时同步）
+# ==================== 启动服务 ====================
 SYNC_INTERVAL=${SYNC_INTERVAL:-60}
-echo "🔄 数据同步间隔: ${SYNC_INTERVAL}秒（实时模式）"
+echo "🔄 数据同步间隔: ${SYNC_INTERVAL}秒"
 
-# 启动后台数据同步服务（守护进程模式）
 echo "🔄 启动数据同步服务..."
 python -m src.data_sync daemon &
 SYNC_PID=$!
 echo "   同步服务 PID: $SYNC_PID"
 
-# 尝试重载配置（如果存在）
-echo "🔄 检查配置重载..."
-if [ -f /data/.hermes/config.yaml ]; then
-    echo "   发现已有配置，尝试重载..."
-    hermes config check 2>/dev/null || echo "   配置检查完成"
-fi
+echo "🔄 检查配置..."
+hermes config check 2>/dev/null || echo "   配置检查完成"
 
-# 启动消息网关（如果配置了平台）
 echo "📡 检查并启动消息网关..."
 if [ -n "$TELEGRAM_BOT_TOKEN" ] || [ -n "$DISCORD_BOT_TOKEN" ]; then
-    echo "   检测到 Gateway 配置，启动网关..."
-    # 使用 'run' 而不是 'start'，因为容器中没有 systemd
+    echo "   启动网关..."
     hermes gateway run &
     GATEWAY_PID=$!
-    echo "   网关服务 PID: $GATEWAY_PID"
     sleep 3
-    # 检查网关进程是否还在运行
     if kill -0 $GATEWAY_PID 2>/dev/null; then
         echo "   ✅ 网关启动成功"
     else
-        echo "   ⚠️ 网关可能启动失败，请检查配置"
+        echo "   ⚠️ 网关可能启动失败"
     fi
 else
-    echo "   未检测到 Gateway 配置（缺少 TELEGRAM_BOT_TOKEN 或 DISCORD_BOT_TOKEN）"
-    echo "   跳过网关启动，仅运行 Web Dashboard"
+    echo "   未检测到 Gateway 配置，仅运行 Web Dashboard"
 fi
 
-# 提示用户配置重载方式
 echo ""
-echo "💡 配置变更提示："
-echo "   在 WebUI 中修改配置后，系统会自动备份到 Dataset"
-echo "   配置将在下次 Space 重启时自动生效"
-echo "   如需立即生效，请在 WebUI 中使用 /reload 命令或重启 Space"
+echo "💡 提示："
+echo "   - 在 WebUI 的 Delegation 菜单可查看 primary/coder 模型配置"
+echo "   - 在 WebUI 的 Auxiliary 菜单可查看 summarizer/utility 模型配置"
+echo "   - 如需修改模型，在 Space Settings 设置环境变量即可"
 echo ""
 
-# 注册优雅关闭处理函数
+# 优雅关闭
 cleanup() {
     echo ""
-    echo "🛑 收到关闭信号，执行清理..."
-    
-    # 停止数据同步服务
+    echo "🛑 执行清理..."
     if kill -0 $SYNC_PID 2>/dev/null; then
-        echo "   停止数据同步服务..."
         kill $SYNC_PID 2>/dev/null || true
         wait $SYNC_PID 2>/dev/null || true
     fi
-    
-    # 执行最终备份
     if [ -n "$HF_DATASET_REPO" ]; then
-        echo "   执行最终数据备份..."
         python -m src.data_sync backup --force || echo "   备份失败"
     fi
-    
     echo "👋 再见！"
     exit 0
 }
 
 trap cleanup SIGTERM SIGINT
 
-echo ""
 echo "🌐 启动 Hermes Web Dashboard..."
 echo "   访问地址: http://localhost:7860"
-echo "   健康检查: http://localhost:7860/health"
 echo ""
 
-# 启动 Hermes Web Dashboard
-# 注意： Hermes v0.9.0 使用 'dashboard' 命令而非 'web' 命令
 exec hermes dashboard --host 0.0.0.0 --port 7860 --no-open --insecure
