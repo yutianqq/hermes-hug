@@ -239,7 +239,7 @@ memory:
 # 压缩配置
 compression:
   enabled: true
-  threshold: 4000
+  threshold: 0.50
 
 # 定时任务
 cron:

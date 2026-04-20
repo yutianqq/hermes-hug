@@ -81,9 +81,10 @@ memory:
   provider: local
 
 # 压缩配置
+# threshold 是比率（0-1），不是 token 数。0.50 = 当上下文使用到模型 context 50% 时触发压缩
 compression:
   enabled: true
-  threshold: 4000
+  threshold: 0.50
 
 # 定时任务
 cron:
