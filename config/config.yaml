@@ -1,66 +1,91 @@
-# Hermes Agent 核心配置文件
+# Hermes Agent Configuration
+# 默认配置 for Hugging Face Spaces deployment
+# 格式来源: cli-config.yaml.example + hermes_cli/config.py
 
-# 1. 供应商配置 (API 密钥与基础 URL)
-providers:
-  nvidia:
-    api_key: ""
-    base_url: "https://integrate.api.nvidia.com/v1"
-  siliconflow:
-    api_key: ""
-    base_url: "https://api.siliconflow.cn/v1"
-  openai:
-    api_key: ""
-    base_url: "https://api.openai.com/v1"
-  anthropic:
-    api_key: ""
-    base_url: "https://api.anthropic.com/v1"
-  gemini:
-    api_key: ""
-    base_url: "https://generativelanguage.googleapis.com"
-  openrouter:
-    api_key: ""
-    base_url: "https://openrouter.ai/api/v1"
-  longcat:
-    api_key: ""
-    base_url: "https://api.longcat.chat/openai"
+# 主模型配置
+model:
+  default: "minimaxai/minimax-m2.7"
+  provider: "nvidia"
+  base_url: "https://integrate.api.nvidia.com/v1"
 
-# 2. 委派模型配置 (Delegation - 决定谁来回答问题)
-delegation:
-  primary:
-    provider: "nvidia"
-    model: "minimaxai/minimax-m2.7"
-    temperature: 0.7
-    max_tokens: 4096
-    system_prompt: "You are Hermes, a helpful and logical AI assistant."
-
-  coder:
-    provider: "siliconflow"
-    model: "Pro/moonshotai/Kimi-K2.5"
-    temperature: 0.2
-    system_prompt: "You are an expert software engineer with deep knowledge of programming languages, design patterns, and best practices."
-
-# 3. 辅助模型配置 (Auxiliary - 后台任务)
+# 辅助模型配置 (per-task overrides)
 auxiliary:
-  summarizer:
-    provider: "openrouter"
-    model: "google/gemini-3-flash-preview"
-    max_tokens: 500
+  vision:
+    provider: "auto"
+    model: ""
+    timeout: 120
+    download_timeout: 30
+  web_extract:
+    provider: "auto"
+    model: ""
+    timeout: 360
+  compression:
+    provider: "auto"
+    model: ""
+    timeout: 120
+  title_generation:
+    provider: "auto"
+    model: ""
+    timeout: 30
+  session_search:
+    provider: "auto"
+    model: ""
+    timeout: 30
+  skills_hub:
+    provider: "auto"
+    model: ""
+    timeout: 30
+  approval:
+    provider: "auto"
+    model: ""
+    timeout: 30
+  mcp:
+    provider: "auto"
+    model: ""
+    timeout: 30
+  flush_memories:
+    provider: "auto"
+    model: ""
+    timeout: 30
 
-  utility:
-    provider: "openrouter"
-    model: "google/gemini-3-flash-preview"
-    max_tokens: 1000
+# 子代理 (Delegation) 配置
+delegation:
+  model: ""
+  provider: ""
+  max_iterations: 50
+  reasoning_effort: "medium"
 
-# 4. 系统运行参数
-system:
-  debug: false
-  language: "zh-CN"
-  memory_path: "/data/.hermes/memories"
-  skills_path: "/data/.hermes/skills"
-  autosave_interval: 60
+# 终端配置
+terminal:
+  backend: local
+  timeout: 300
+  shell: /bin/bash
 
-# 5. 界面与交互配置
-ui:
-  theme: "dark"
-  show_thought_process: true
-  stream: true
+# 显示配置
+display:
+  skin: default
+  show_tool_progress: true
+  show_resume: true
+  spinner: dots
+
+# Agent 配置
+agent:
+  max_iterations: 50
+  approval_mode: ask
+  dangerous_command_approval: ask
+  gateway_timeout: 300
+
+# 记忆配置
+memory:
+  enabled: true
+  provider: local
+
+# 压缩配置
+compression:
+  enabled: true
+  threshold: 4000
+
+# 定时任务
+cron:
+  enabled: true
+  tick_interval: 60
