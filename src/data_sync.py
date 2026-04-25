@@ -254,14 +254,27 @@ class DatasetManager:
 class ConfigFileHandler(FileSystemEventHandler):
     """配置文件变化处理器 - 实时同步到 Dataset 并触发重载"""
     
+    # 启动静默期（秒）：在此期间内的文件变更不予备份，避免启动阶段冗余上传
+    STARTUP_GRACE_PERIOD = 30
+    
     def __init__(self, manager: DatasetManager):
         self.manager = manager
         self.last_backup_time = 0
         self.backup_cooldown = 5  # 5秒内不重复备份
+        self.start_time = time.time()  # 记录处理器创建时间
+        self._startup_logged = False
         
     def on_modified(self, event):
         """文件被修改时触发"""
         if event.is_directory:
+            return
+        
+        # 启动静默期：跳过启动阶段的配置变更备份
+        elapsed = time.time() - self.start_time
+        if elapsed < self.STARTUP_GRACE_PERIOD:
+            if not self._startup_logged:
+                logger.info(f"In startup grace period ({int(self.STARTUP_GRACE_PERIOD - elapsed)}s remaining), skipping backup for: {event.src_path}")
+                self._startup_logged = True
             return
             
         # 只关注关键配置文件

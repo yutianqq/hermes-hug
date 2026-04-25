@@ -1,8 +1,8 @@
 FROM python:3.11-slim
 
 LABEL maintainer="Hermes Agent Community"
-LABEL version="0.9.0"
-LABEL description="Hermes Agent v0.9.0 on Hugging Face Spaces with persistent storage"
+LABEL version="0.10.0"
+LABEL description="Hermes Agent v0.10.0 on Hugging Face Spaces with persistent storage and model config protection"
 
 # 设置环境变量
 ENV PYTHONUNBUFFERED=1

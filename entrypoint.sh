@@ -9,7 +9,7 @@
 
 set -e
 
-echo "🚀 Hermes Agent v0.9.0 - Hugging Face Spaces"
+echo "🚀 Hermes Agent v0.10.0 - Hugging Face Spaces"
 echo "=============================================="
 
 # 检查必要的环境变量
@@ -38,7 +38,7 @@ echo "🤖 配置模型系统..."
 
 # ---- 供应商定义 ----
 declare -A PROVIDER_MODELS=(
-    ["nvidia"]="minimaxai/minimax-m2.7"
+    ["nvidia"]="moonshotai/kimi-k2-thinking"
     ["siliconflow"]="Pro/moonshotai/Kimi-K2.5"
     ["openai"]="gpt-4o"
     ["anthropic"]="claude-3-5-sonnet-20241022"
@@ -290,10 +290,11 @@ PERSISTENT_VARS=(
     "GOOGLE_API_KEY" "GEMINI_API_KEY" "GEMINI_BASE_URL"
     "OPENROUTER_API_KEY" "OPENROUTER_BASE_URL"
     "LONGCAT_API_KEY" "LONGCAT_BASE_URL"
-    "TELEGRAM_BOT_TOKEN" "TELEGRAM_ALLOWED_USERS"
+    "TELEGRAM_BOT_TOKEN" "TELEGRAM_ALLOWED_USERS" "TELEGRAM_PROXY"
     "DISCORD_BOT_TOKEN" "DISCORD_CLIENT_ID"
-    "SLACK_BOT_TOKEN" "SLACK_SIGNING_SECRET"
+    "SLACK_BOT_TOKEN" "SLACK_APP_TOKEN" "SLACK_SIGNING_SECRET"
     "WHATSAPP_BUSINESS_ID" "WHATSAPP_PHONE_NUMBER" "WHATSAPP_ACCESS_TOKEN"
+    "GATEWAY_ALLOW_ALL_USERS"
 )
 
 > "$ENV_FILE"
@@ -347,15 +348,40 @@ fi
 echo "   ✅ 模型配置已锁定: $MAIN_PROVIDER/$MAIN_MODEL"
 
 echo "📡 检查并启动消息网关..."
-if [ -n "$TELEGRAM_BOT_TOKEN" ] || [ -n "$DISCORD_BOT_TOKEN" ]; then
+if [ -n "$TELEGRAM_BOT_TOKEN" ] || [ -n "$DISCORD_BOT_TOKEN" ] || [ -n "$SLACK_BOT_TOKEN" ]; then
     echo "   启动网关..."
-    hermes gateway run &
+    # 网关包装器：自动重启 + 崩溃日志
+    (
+        while true; do
+            hermes gateway run 2>&1 | while IFS= read -r line; do
+                echo "$line"
+                # 检测致命连接失败关键词
+                case "$line" in
+                    *"Gateway failed to connect"*)
+                        echo "   ⚠️ 网关连接失败，将在 30 秒后重试..."
+                        ;;
+                esac
+            done
+            EXIT_CODE=${PIPESTATUS[0]}
+            if [ "$EXIT_CODE" -ne 0 ]; then
+                echo "   ⚠️ 网关进程退出 (code=$EXIT_CODE)，30 秒后重启..."
+                sleep 30
+            else
+                echo "   🛑 网关正常退出，不再重启"
+                break
+            fi
+        done
+    ) &
     GATEWAY_PID=$!
-    sleep 3
+
+    # 等待网关初始化（Hermes 网关重试需要较长时间）
+    echo "   ⏳ 等待网关初始化（最长 10 秒）..."
+    sleep 10
     if kill -0 $GATEWAY_PID 2>/dev/null; then
-        echo "   ✅ 网关启动成功"
+        echo "   ✅ 网关进程运行中 (PID: $GATEWAY_PID)"
+        echo "   💡 注意：进程运行不代表消息平台已连接，请查看日志确认"
     else
-        echo "   ⚠️ 网关可能启动失败"
+        echo "   ⚠️ 网关进程已退出，Web Dashboard 仍可正常使用"
     fi
 else
     echo "   未检测到 Gateway 配置，仅运行 Web Dashboard"
@@ -372,6 +398,10 @@ echo ""
 cleanup() {
     echo ""
     echo "🛑 执行清理..."
+    if [ -n "$GATEWAY_PID" ] && kill -0 $GATEWAY_PID 2>/dev/null; then
+        kill $GATEWAY_PID 2>/dev/null || true
+        wait $GATEWAY_PID 2>/dev/null || true
+    fi
     if kill -0 $SYNC_PID 2>/dev/null; then
         kill $SYNC_PID 2>/dev/null || true
         wait $SYNC_PID 2>/dev/null || true
