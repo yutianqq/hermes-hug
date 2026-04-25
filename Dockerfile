@@ -2,72 +2,94 @@ FROM python:3.11-slim
 
 LABEL maintainer="Hermes Agent Community"
 LABEL version="0.10.0"
-LABEL description="Hermes Agent v0.10.0 on Hugging Face Spaces with persistent storage and model config protection"
+LABEL description="Hermes Agent v0.10.0 with Web UI on Hugging Face Spaces"
 
-# 设置环境变量
+# ==================== 环境变量 ====================
 ENV PYTHONUNBUFFERED=1
 ENV DEBIAN_FRONTEND=noninteractive
 ENV HERMES_HOME=/data/.hermes
 ENV PYTHONPATH=/app
 
-# 安装系统依赖
+# BFF Server 环境变量
+ENV PORT=7860
+ENV UPSTREAM=http://127.0.0.1:8642
+ENV HERMES_BIN=/usr/local/bin/hermes
+ENV NODE_ENV=production
+
+# ==================== 系统依赖 ====================
 RUN apt-get update && apt-get install -y \
     build-essential \
-    nodejs \
-    npm \
     ffmpeg \
     git \
     curl \
     unzip \
+    ca-certificates \
     && rm -rf /var/lib/apt/lists/*
 
-# 安装 yq (YAML 处理工具，用于运行时修改 config.yaml)
+# ==================== Node.js v23 ====================
+# hermes-web-ui 要求 Node >= 23.0.0
+RUN ARCH=$(dpkg --print-architecture) \
+    && if [ "$ARCH" = "amd64" ]; then NODE_ARCH="x64"; else NODE_ARCH="$ARCH"; fi \
+    && echo "Installing Node.js v23.11.0 for ${NODE_ARCH}" \
+    && curl -fsSL "https://nodejs.org/dist/v23.11.0/node-v23.11.0-linux-${NODE_ARCH}.tar.gz" \
+       -o /tmp/node.tar.gz \
+    && tar -xzf /tmp/node.tar.gz -C /usr/local --strip-components=1 \
+    && rm -f /tmp/node.tar.gz \
+    && node --version \
+    && npm --version
+
+# ==================== 工具安装 ====================
+# yq: 运行时修改 config.yaml
 RUN curl -sL https://github.com/mikefarah/yq/releases/latest/download/yq_linux_amd64 -o /usr/bin/yq && \
     chmod +x /usr/bin/yq
 
-# 安装 Python 依赖
+# ==================== Python 依赖 ====================
 COPY requirements.txt /tmp/
 RUN pip install --no-cache-dir -r /tmp/requirements.txt
 
-# 克隆 Hermes Agent 仓库并本地构建前端（使用最新版本）
-# 移除 --branch 参数以始终获取最新代码，配合 --no-cache 确保每次都重新克隆
+# ==================== Hermes Agent ====================
+# 克隆并安装 Hermes Agent（不再构建内置 Dashboard 前端，由 hermes-web-ui 替代）
 RUN git clone --depth 1 https://github.com/NousResearch/hermes-agent.git /tmp/hermes-agent && \
-    cd /tmp/hermes-agent/web && \
-    npm install && \
-    npm run build
+    pip install --no-cache-dir /tmp/hermes-agent[all] && \
+    rm -rf /tmp/hermes-agent
 
-# 从本地路径安装 Hermes Agent [web] 包含 Dashboard 依赖
-RUN pip install --no-cache-dir /tmp/hermes-agent[all,web]
-
-# 安装 Playwright（使用精简版以减小镜像体积）
+# Playwright 浏览器（Hermes Agent 工具调用需要）
 RUN npx playwright install chromium --with-deps --only-shell
 
-# 创建应用目录
+# ==================== Hermes Web UI ====================
+# 克隆、构建、精简 hermes-web-ui
+RUN git clone --depth 1 https://github.com/EKKOLearnAI/hermes-web-ui.git /tmp/hermes-web-ui && \
+    cd /tmp/hermes-web-ui && \
+    npm install && \
+    npm run build && \
+    npm prune --omit=dev && \
+    mkdir -p /opt/hermes-web-ui && \
+    cp -r dist node_modules package.json /opt/hermes-web-ui/ && \
+    rm -rf /tmp/hermes-web-ui
+
+# ==================== 应用代码 ====================
 WORKDIR /app
 
-# 复制应用代码
 COPY src/ /app/src/
 COPY entrypoint.sh /app/
 COPY config/config.yaml /data/.hermes/config.yaml
 
 # 创建数据目录
-RUN mkdir -p /data/.hermes && \
-    mkdir -p /app/logs && \
+RUN mkdir -p /data/.hermes /data/.hermes-web-ui /app/logs && \
     chmod +x /app/entrypoint.sh
 
 # 设置非 root 用户（Hugging Face Spaces 要求）
 RUN useradd -m -u 1000 appuser && \
-    chown -R appuser:appuser /data && \
-    chown -R appuser:appuser /app
+    chown -R appuser:appuser /data /opt/hermes-web-ui /app
 
 USER appuser
 
-# 暴露端口（Hugging Face Spaces 默认 7860）
+# ==================== 运行配置 ====================
+# 7860: BFF Server (Web UI 入口，HF Spaces 要求)
+# 8642: Gateway API Server (BFF 的上游代理目标，仅容器内部)
 EXPOSE 7860
 
-# 健康检查
-HEALTHCHECK --interval=30s --timeout=10s --start-period=60s --retries=3 \
+HEALTHCHECK --interval=30s --timeout=10s --start-period=90s --retries=3 \
     CMD curl -f http://localhost:7860/health || exit 1
 
-# 启动脚本
 ENTRYPOINT ["/app/entrypoint.sh"]

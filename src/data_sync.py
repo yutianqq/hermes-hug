@@ -50,6 +50,7 @@ class DatasetManager:
             'state_db': self.hermes_home / 'state.db',
             'logs': self.hermes_home / 'logs',
             'cron': self.hermes_home / 'cron',
+            'webui_token': Path('/data/.hermes-web-ui') / '.token',
         }
         
     def validate(self) -> bool:
@@ -81,6 +82,7 @@ class DatasetManager:
         (self.temp_dir / 'state').mkdir()
         (self.temp_dir / 'logs').mkdir()
         (self.temp_dir / 'cron').mkdir()
+        (self.temp_dir / 'webui').mkdir()
         
         # 复制文件
         try:
@@ -123,6 +125,11 @@ class DatasetManager:
             # 定时任务
             if self.path_mapping['cron'].exists():
                 shutil.copytree(self.path_mapping['cron'], self.temp_dir / 'cron', dirs_exist_ok=True)
+            
+            # WebUI 认证 Token
+            if self.path_mapping['webui_token'].exists():
+                (self.temp_dir / 'webui').mkdir(exist_ok=True)
+                shutil.copy2(self.path_mapping['webui_token'], self.temp_dir / 'webui' / '.token')
             
             # 添加元数据
             metadata = {
@@ -215,6 +222,7 @@ class DatasetManager:
             'state/state.db': self.path_mapping['state_db'],
             'logs': self.path_mapping['logs'],
             'cron': self.path_mapping['cron'],
+            'webui/.token': self.path_mapping['webui_token'],
         }
         
         # 仅在明确要求时恢复 config.yaml（默认跳过）
