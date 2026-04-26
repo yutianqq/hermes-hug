@@ -134,7 +134,7 @@ class DatasetManager:
             # 添加元数据
             metadata = {
                 'timestamp': datetime.now().isoformat(),
-                'version': '0.9.0',
+                'version': '0.10.0',
                 'hermes_home': str(self.hermes_home)
             }
             with open(self.temp_dir / 'metadata.json', 'w') as f:

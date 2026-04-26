@@ -389,7 +389,7 @@ GATEWAY_PID=$!
 echo "   ⏳ 等待 API Server 就绪 (:8642)..."
 API_READY=false
 for i in $(seq 1 30); do
-    if curl -sf http://127.0.0.1:8642/ > /dev/null 2>&1; then
+    if curl -sf http://127.0.0.1:8642/health > /dev/null 2>&1; then
         API_READY=true
         break
     fi
@@ -398,6 +398,8 @@ done
 
 if [ "$API_READY" = true ]; then
     echo "   ✅ API Server 已就绪 (http://127.0.0.1:8642)"
+    # Gateway PID 文件由 Hermes 自己在 gateway run 启动时写入（gateway/run.py:write_pid_file）
+    # 通过 symlink /home/appuser/.hermes → /data/.hermes，BFF GatewayManager 可正确读取
 else
     echo "   ⚠️ API Server 未在 30 秒内就绪，继续启动 Web UI（API Server 可能稍后可用）"
 fi

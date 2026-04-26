@@ -51,21 +51,22 @@ RUN pip install --no-cache-dir -r /tmp/requirements.txt
 # 克隆并安装 Hermes Agent（不再构建内置 Dashboard 前端，由 hermes-web-ui 替代）
 RUN git clone --depth 1 https://github.com/NousResearch/hermes-agent.git /tmp/hermes-agent && \
     pip install --no-cache-dir /tmp/hermes-agent[all] && \
-    rm -rf /tmp/hermes-agent
+    rm -rf /tmp/hermes-agent /root/.cache/pip
 
 # Playwright 浏览器（Hermes Agent 工具调用需要）
 RUN npx playwright install chromium --with-deps --only-shell
 
 # ==================== Hermes Web UI ====================
-# 克隆、构建、精简 hermes-web-ui
+# 克隆、构建、精简 hermes-web-ui（单层，避免中间态占用空间）
 RUN git clone --depth 1 https://github.com/EKKOLearnAI/hermes-web-ui.git /tmp/hermes-web-ui && \
     cd /tmp/hermes-web-ui && \
+    npm pkg delete scripts.prepare && \
     npm install && \
     npm run build && \
     npm prune --omit=dev && \
     mkdir -p /opt/hermes-web-ui && \
     cp -r dist node_modules package.json /opt/hermes-web-ui/ && \
-    rm -rf /tmp/hermes-web-ui
+    rm -rf /tmp/hermes-web-ui /root/.npm
 
 # ==================== 应用代码 ====================
 WORKDIR /app
@@ -80,6 +81,7 @@ RUN mkdir -p /data/.hermes /data/.hermes-web-ui /app/logs && \
 
 # 设置非 root 用户（Hugging Face Spaces 要求）
 RUN useradd -m -u 1000 appuser && \
+    ln -sf /data/.hermes /home/appuser/.hermes && \
     chown -R appuser:appuser /data /opt/hermes-web-ui /app
 
 USER appuser
