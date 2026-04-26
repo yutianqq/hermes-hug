@@ -217,7 +217,7 @@ delegation:
 api_server:
   enabled: true
   port: 8642
-  host: "0.0.0.0"
+  host: "127.0.0.1"
 
 # 终端配置
 terminal:
@@ -279,7 +279,7 @@ fi
 # 导出 API Server 环境变量（确保 Gateway 以 API Server 模式启动）
 export API_SERVER_ENABLED=true
 export API_SERVER_PORT=8642
-export API_SERVER_HOST=0.0.0.0
+export API_SERVER_HOST=127.0.0.1
 
 # 导出 HERMES_MODEL 环境变量（进程级覆盖，影响 cron 等调度任务的模型选择）
 export HERMES_MODEL="$MAIN_MODEL"
