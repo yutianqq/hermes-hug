@@ -10,11 +10,13 @@ ENV DEBIAN_FRONTEND=noninteractive
 ENV HERMES_HOME=/data/.hermes
 ENV PYTHONPATH=/app
 
-# BFF Server 环境变量
+# BFF Server 环境变量（构建阶段）
 ENV PORT=7860
 ENV UPSTREAM=http://127.0.0.1:8642
 ENV HERMES_BIN=/usr/local/bin/hermes
-ENV NODE_ENV=production
+# 注意：NODE_ENV=production 不能在此设置！
+# npm install 在 NODE_ENV=production 时会跳过 devDependencies，
+# 导致 vue-tsc 等构建工具缺失。NODE_ENV 在运行时阶段再设置。
 
 # ==================== 系统依赖 ====================
 RUN apt-get update && apt-get install -y \
@@ -86,7 +88,11 @@ RUN useradd -m -u 1000 appuser && \
 
 USER appuser
 
-# ==================== 运行配置 ====================
+# ==================== 运行时环境变量 ====================
+# 构建阶段不设 NODE_ENV=production（会导致 npm install 跳过 devDependencies）
+# 此处设置，仅影响运行时行为
+ENV NODE_ENV=production
+
 # 7860: BFF Server (Web UI 入口，HF Spaces 要求)
 # 8642: Gateway API Server (BFF 的上游代理目标，仅容器内部)
 EXPOSE 7860
