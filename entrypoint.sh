@@ -281,6 +281,9 @@ export API_SERVER_ENABLED=true
 export API_SERVER_PORT=8642
 export API_SERVER_HOST=127.0.0.1
 
+# 默认允许所有用户（Hugging Face Spaces 单用户场景，否则 Gateway 拒绝所有消息）
+export GATEWAY_ALLOW_ALL_USERS="${GATEWAY_ALLOW_ALL_USERS:-true}"
+
 # 导出 HERMES_MODEL 环境变量（进程级覆盖，影响 cron 等调度任务的模型选择）
 export HERMES_MODEL="$MAIN_MODEL"
 
@@ -362,10 +365,18 @@ echo "   ✅ 模型配置已锁定: $MAIN_PROVIDER/$MAIN_MODEL"
 # ==================== 启动 Gateway (API Server + 消息平台) ====================
 echo "📡 启动 Hermes Gateway + API Server..."
 
+# Gateway PID 文件（用于追踪当前运行的 gateway 进程）
+GATEWAY_PIDFILE="/data/.hermes/gateway.pid"
+
 # Gateway 包装器：自动重启 + 崩溃恢复
+# 使用 --replace 避免端口冲突（BFF 偶尔也通过 hermes-cli.ts 调用 restartGateway）
+# 崩溃后等待 30 秒重启；正常退出不重启
+# BFF 保存 weixin 凭据后会调用 restartGateway()，该函数在 Docker 模式下
+# 会 kill 旧进程然后 spawn "hermes gateway run"，与本包装器可能竞争。
+# --replace 让 gateway 在检测到端口占用时自动替换旧进程，避免冲突。
 (
     while true; do
-        hermes gateway run 2>&1 | while IFS= read -r line; do
+        hermes gateway run --replace 2>&1 | while IFS= read -r line; do
             echo "$line"
             case "$line" in
                 *"Gateway failed to connect"*)
@@ -378,7 +389,21 @@ echo "📡 启动 Hermes Gateway + API Server..."
             echo "   ⚠️ 网关进程退出 (code=$EXIT_CODE)，30 秒后重启..."
             sleep 30
         else
-            echo "   🛑 网关正常退出，不再重启"
+            echo "   🛑 网关正常退出（可能被 BFF restartGateway 替换）"
+            # 检查是否有新 gateway 进程在运行（BFF 可能已启动新进程）
+            sleep 5
+            if [ -f "$GATEWAY_PIDFILE" ]; then
+                NEW_PID=$(python3 -c "import json; print(json.load(open('$GATEWAY_PIDFILE')).get('pid',0))" 2>/dev/null || echo 0)
+                if [ "$NEW_PID" -gt 0 ] && kill -0 "$NEW_PID" 2>/dev/null; then
+                    echo "   🔄 检测到新网关进程 (PID: $NEW_PID)，等待其退出..."
+                    # 等待新进程退出后再继续循环
+                    while kill -0 "$NEW_PID" 2>/dev/null; do sleep 5; done
+                    echo "   ⚠️ 新网关进程已退出，30 秒后重启包装器..."
+                    sleep 30
+                    continue
+                fi
+            fi
+            echo "   🛑 无新网关进程，不再重启"
             break
         fi
     done
