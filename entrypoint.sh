@@ -316,14 +316,45 @@ PERSISTENT_VARS=(
     "AUTH_TOKEN"
 )
 
-> "$ENV_FILE"
+# 合并策略：保留恢复的 .env 中由 BFF 等写入的变量（如 WEIXIN_ACCOUNT_ID/WEIXIN_TOKEN），
+# 同时用进程环境变量覆盖同名键（进程环境变量优先级更高）。
+# 这避免了 "先恢复再清空" 导致 BFF 写入的凭据丢失的问题。
+
+# 第1步：读取恢复的 .env 中所有现有键值对（跳过注释和空行）
+declare -A env_entries=()
+if [ -f "$ENV_FILE" ]; then
+    while IFS= read -r line; do
+        # 跳过注释和空行
+        [[ "$line" =~ ^[[:space:]]*# ]] && continue
+        [[ -z "${line// }" ]] && continue
+        # 提取 KEY=VALUE
+        eq_idx="${line%%=*}"
+        if [ -n "$eq_idx" ] && [ "$eq_idx" != "$line" ]; then
+            env_entries["$eq_idx"]="$line"
+        fi
+    done < "$ENV_FILE"
+fi
+
+# 第2步：用进程环境变量覆盖/新增 PERSISTENT_VARS 中的键
 for var in "${PERSISTENT_VARS[@]}"; do
     if [ -n "${!var}" ]; then
-        echo "${var}=${!var}" >> "$ENV_FILE"
+        env_entries["$var"]="${var}=${!var}"
+    else
+        # 进程环境中没有该变量，但恢复的 .env 中可能有 → 保留恢复的值
+        # 如果恢复的 .env 中也没有，则不写入
+        :
     fi
 done
 
-echo "   ✅ 已写入 $(grep -c '=' "$ENV_FILE") 个环境变量"
+# 第3步：写入合并后的 .env
+{
+    for key in "${!env_entries[@]}"; do
+        echo "${env_entries[$key]}"
+    done
+} | sort > "$ENV_FILE"
+
+RESTORED_COUNT=$(grep -c '=' "$ENV_FILE")
+echo "   ✅ 已写入 ${RESTORED_COUNT} 个环境变量（含恢复的持久化变量）"
 
 # ==================== 启动数据同步服务 ====================
 SYNC_INTERVAL=${SYNC_INTERVAL:-60}
