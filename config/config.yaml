@@ -56,10 +56,16 @@ delegation:
   reasoning_effort: "medium"
 
 # API Server 配置 (Web UI BFF 的上游代理目标)
-api_server:
-  enabled: true
-  port: 8642
-  host: "127.0.0.1"
+# CRITICAL: 必须在 platforms 下，port/host 在 extra 里
+# gateway-manager.ts 读取路径: platforms.api_server.extra.port/host
+platforms:
+  api_server:
+    enabled: true
+    key: ''
+    cors_origins: '*'
+    extra:
+      port: 8642
+      host: "127.0.0.1"
 
 # 终端配置
 terminal:
