@@ -214,16 +214,10 @@ delegation:
   reasoning_effort: "medium"
 
 # API Server 配置 (Web UI BFF 的上游代理目标)
-# CRITICAL: 必须在 platforms 下，port/host 在 extra 里
-# gateway-manager.ts 读取: platforms.api_server.extra.port/host
-platforms:
-  api_server:
-    enabled: true
-    key: ''
-    cors_origins: '*'
-    extra:
-      port: 8642
-      host: "127.0.0.1"
+api_server:
+  enabled: true
+  port: 8642
+  host: "127.0.0.1"
 
 # 终端配置
 terminal:
@@ -283,7 +277,7 @@ RESTORED = '/data/.hermes/config.yaml.restored'
 # 区块优先级定义：
 # ENTRYPOINT_PRIORITY  → entrypoint.sh 生成的值优先（由 HF Spaces 环境变量控制）
 # USER_PRIORITY        → 恢复的用户值优先（Web UI 中用户修改的偏好）
-ENTRYPOINT_PRIORITY = {'model', 'auxiliary', 'delegation'}
+ENTRYPOINT_PRIORITY = {'model', 'auxiliary', 'delegation', 'api_server'}
 USER_PRIORITY = {'platforms', 'display', 'agent', 'memory', 'compression', 'cron', 'terminal'}
 
 try:
@@ -309,32 +303,11 @@ try:
             elif key in generated:
                 merged[key] = generated[key]
         else:
-            # 未明确分类的区块：优先用恢复的值
+            # 未明确分类的区块：优先用恢复的值（保留用户可能做的修改）
             if key in restored:
                 merged[key] = restored[key]
             elif key in generated:
                 merged[key] = generated[key]
-
-    # 确保 platforms.api_server 始终使用正确格式（无论恢复的配置如何）
-    # 这防止旧格式（顶层 api_server）被恢复后破坏 GatewayManager
-    if 'platforms' not in merged:
-        merged['platforms'] = {}
-    if 'api_server' not in merged.get('platforms', {}):
-        merged['platforms']['api_server'] = {
-            'enabled': True, 'key': '', 'cors_origins': '*',
-            'extra': {'port': 8642, 'host': '127.0.0.1'}
-        }
-    else:
-        # 强制修正 extra 结构（兼容旧备份中的错误格式）
-        api_srv = merged['platforms']['api_server']
-        if 'extra' not in api_srv:
-            port = api_srv.pop('port', 8642)
-            host = api_srv.pop('host', '127.0.0.1')
-            api_srv['extra'] = {'port': port, 'host': host}
-        api_srv['enabled'] = True
-
-    # 如果恢复的配置中有旧的顶层 api_server，移除它
-    merged.pop('api_server', None)
 
     with open(GENERATED, 'w') as f:
         yaml.dump(merged, f, default_flow_style=False, allow_unicode=True, sort_keys=False)
