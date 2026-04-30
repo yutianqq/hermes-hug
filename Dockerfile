@@ -84,8 +84,6 @@ WORKDIR /app
 
 COPY src/ /app/src/
 COPY entrypoint.sh /app/
-COPY image-proxy.js /app/
-COPY image-gen-siliconflow.ts /app/
 COPY config/config.yaml /data/.hermes/config.yaml
 
 # 创建数据目录
