@@ -40,6 +40,15 @@ RUN ARCH=$(dpkg --print-architecture) \
     && node --version \
     && npm --version
 
+# ==================== Bun Runtime ====================
+# 安装到 /usr/local/bin 以便所有用户（包括 appuser）都能访问
+RUN echo "Installing Bun runtime" \
+    && curl -fsSL https://bun.sh/install | bash \
+    && export PATH="$PATH:/root/.bun/bin" \
+    && bun --version \
+    && cp /root/.bun/bin/bun /usr/local/bin/bun \
+    && chmod +x /usr/local/bin/bun
+
 # ==================== 工具安装 ====================
 # yq: 运行时修改 config.yaml
 RUN curl -sL https://github.com/mikefarah/yq/releases/latest/download/yq_linux_amd64 -o /usr/bin/yq && \
@@ -75,16 +84,19 @@ WORKDIR /app
 
 COPY src/ /app/src/
 COPY entrypoint.sh /app/
+COPY image-proxy.js /app/
+COPY image-gen-siliconflow.ts /app/
 COPY config/config.yaml /data/.hermes/config.yaml
 
 # 创建数据目录
-RUN mkdir -p /data/.hermes /data/.hermes-web-ui /app/logs && \
+RUN mkdir -p /data/.hermes /data/.hermes-web-ui /app/logs /home/appuser/.hermes-web-ui/logs && \
     chmod +x /app/entrypoint.sh
 
 # 设置非 root 用户（Hugging Face Spaces 要求）
 RUN useradd -m -u 1000 appuser && \
     ln -sf /data/.hermes /home/appuser/.hermes && \
-    chown -R appuser:appuser /data /opt/hermes-web-ui /app
+    mkdir -p /home/appuser/.cache && \
+    chown -R appuser:appuser /data /opt/hermes-web-ui /app /home/appuser
 
 USER appuser
 
