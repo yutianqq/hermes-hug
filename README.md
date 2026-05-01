@@ -1,6 +1,6 @@
 ---
 title: hermes
-emoji: 🐨
+emoji: 🐎
 colorFrom: pink
 colorTo: red
 sdk: docker
