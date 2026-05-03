@@ -674,22 +674,14 @@ else
     echo "   ℹ️ Web UI 自动更新已禁用 (WEBUI_AUTO_UPDATE=false)"
 fi
 
-# ==================== 启动 Web UI (BFF Server + Image Proxy) ====================
-# 架构: image-proxy.js (:7860) → BFF (:7861) → Gateway (:8642)
-#
-# image-proxy.js 在 :7860 监听:
-#   /images/      → 图片文件浏览/下载 (来自 /data/.hermes/image_cache)
-#   其他所有请求   → HTTP/WebSocket 透传给 BFF :7861
-# BFF 在 :7861 内部监听 (hermes-web-ui)
+# ==================== 启动 Web UI (BFF Server) ====================
 echo "🌐 启动 Hermes Web UI..."
-echo "   Image+Proxy: http://0.0.0.0:7860"
-echo "   BFF Server:  http://127.0.0.1:7861"
-echo "   Upstream:    http://127.0.0.1:8642"
-echo "   📷 图片浏览: http://localhost:7860/images/"
+echo "   BFF Server: http://0.0.0.0:7860"
+echo "   Upstream:   http://127.0.0.1:8642"
 echo ""
 
 # 确保运行时环境变量设置完毕
-export PORT=7861
+export PORT=7860
 export UPSTREAM=http://127.0.0.1:8642
 export HERMES_BIN=/usr/local/bin/hermes
 export HERMES_HOME=/data/.hermes
@@ -733,15 +725,15 @@ cleanup() {
 
 trap cleanup SIGTERM SIGINT
 
-# 启动 BFF Server (内部端口 7861, 不对外暴露)
+# 启动 BFF Server (替代 hermes dashboard)
 node /opt/hermes-web-ui/dist/server/index.js &
 BFF_PID=$!
 
 # 等待 BFF 就绪
-echo "   ⏳ 等待 BFF 就绪 (:7861)..."
+echo "   ⏳ 等待 Web UI 就绪..."
 BFF_READY=false
 for i in $(seq 1 20); do
-    if curl -sf http://localhost:7861/health > /dev/null 2>&1; then
+    if curl -sf http://localhost:7860/health > /dev/null 2>&1; then
         BFF_READY=true
         break
     fi
@@ -749,32 +741,9 @@ for i in $(seq 1 20); do
 done
 
 if [ "$BFF_READY" = true ]; then
-    echo "   ✅ BFF 已就绪 → http://127.0.0.1:7861"
-else
-    echo "   ⚠️ BFF 未在 20 秒内就绪，请查看日志"
-fi
-
-# 启动 Image Proxy (对外端口 7860, HF Spaces 入口)
-echo "🖼️  启动 Image Proxy..."
-BFF_PORT=7861 LISTEN_PORT=7860 IMAGE_DIR=/data/.hermes/image_cache \
-    node /app/image-proxy.js &
-PROXY_PID=$!
-
-# 等待 Image Proxy 就绪
-PROXY_READY=false
-for i in $(seq 1 10); do
-    if curl -sf http://localhost:7860/health > /dev/null 2>&1; then
-        PROXY_READY=true
-        break
-    fi
-    sleep 1
-done
-
-if [ "$PROXY_READY" = true ]; then
     echo "   ✅ Web UI 已就绪 → http://localhost:7860"
-    echo "   📷 图片浏览 → http://localhost:7860/images/"
 else
-    echo "   ⚠️ Image Proxy 未就绪，Web UI 可能不可用"
+    echo "   ⚠️ Web UI 未在 20 秒内就绪，请查看日志"
 fi
 
 # 再次验证模型配置（BFF 启动可能修改 config.yaml）
@@ -801,6 +770,5 @@ if [ -f "$CONFIG_FILE" ]; then
     fi
 fi
 
-# 等待 Image Proxy 主进程（前台阻塞，容器生命周期由 Proxy 控制）
-# Proxy 退出通常意味着 BFF 也挂了
-wait $PROXY_PID
+# 等待 BFF 主进程（前台阻塞，容器生命周期由 BFF 控制）
+wait $BFF_PID
