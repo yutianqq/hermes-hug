@@ -571,14 +571,125 @@ else
 fi
 export AUTH_TOKEN
 
-# ==================== 启动 Web UI (BFF Server) ====================
+# ==================== Web UI 自动更新 ====================
+# Dockerfile 构建时安装的版本可能已过时
+# 每次重启时检查并更新到最新版本
+
+update_hermes_web_ui() {
+    local WEBUI_DIR="/opt/hermes-web-ui"
+    local TEMP_DIR="/tmp/hermes-web-ui-update"
+    
+    echo "🔄 检查 hermes-web-ui 更新..."
+    
+    # 获取远程最新版本
+    local LATEST_VERSION
+    LATEST_VERSION=$(curl -s https://api.github.com/repos/EKKOLearnAI/hermes-web-ui/releases/latest | grep '"tag_name":' | sed -E 's/.*"tag_name": "([^"]+)".*/\1/')
+    
+    if [ -z "$LATEST_VERSION" ]; then
+        echo "   ⚠️ 无法获取远程版本，跳过更新"
+        return 0
+    fi
+    
+    # 获取当前版本
+    local CURRENT_VERSION="unknown"
+    if [ -f "${WEBUI_DIR}/package.json" ]; then
+        CURRENT_VERSION=$(cat "${WEBUI_DIR}/package.json" | grep '"version"' | head -1 | sed -E 's/.*"version": "([^"]+)".*/\1/')
+    fi
+    
+    echo "   当前版本: ${CURRENT_VERSION}"
+    echo "   最新版本: ${LATEST_VERSION}"
+    
+    # 如果版本相同，跳过更新
+    if [ "$CURRENT_VERSION" = "$LATEST_VERSION" ]; then
+        echo "   ✅ 已是最新版本，跳过更新"
+        return 0
+    fi
+    
+    echo "   📥 检测到新版本，开始更新..."
+    
+    # 清理临时目录
+    rm -rf "$TEMP_DIR"
+    mkdir -p "$TEMP_DIR"
+    
+    # 克隆最新代码
+    if ! git clone --depth 1 https://github.com/EKKOLearnAI/hermes-web-ui.git "$TEMP_DIR"; then
+        echo "   ❌ Git clone 失败，保留当前版本"
+        rm -rf "$TEMP_DIR"
+        return 0
+    fi
+    
+    cd "$TEMP_DIR"
+    
+    # 获取克隆后的版本
+    local CLONED_VERSION
+    CLONED_VERSION=$(cat package.json | grep '"version"' | head -1 | sed -E 's/.*"version": "([^"]+)".*/\1/')
+    echo "   克隆版本: ${CLONED_VERSION}"
+    
+    # 如果克隆的版本和当前一样，跳过
+    if [ "$CLONED_VERSION" = "$CURRENT_VERSION" ]; then
+        echo "   ✅ 版本相同，跳过更新"
+        cd /app
+        rm -rf "$TEMP_DIR"
+        return 0
+    fi
+    
+    # 构建（需要 devDependencies）
+    echo "   📦 安装依赖..."
+    if ! npm install; then
+        echo "   ❌ npm install 失败，保留当前版本"
+        cd /app
+        rm -rf "$TEMP_DIR"
+        return 0
+    fi
+    
+    echo "   🔨 构建..."
+    if ! npm run build; then
+        echo "   ❌ 构建失败，保留当前版本"
+        cd /app
+        rm -rf "$TEMP_DIR"
+        return 0
+    fi
+    
+    # 精简（移除 devDependencies）
+    echo "   🧹 精简..."
+    npm prune --omit=dev
+    
+    # 替换旧版本
+    echo "   📝 替换旧版本..."
+    rm -rf "${WEBUI_DIR}.bak" 2>/dev/null || true
+    mv "$WEBUI_DIR" "${WEBUI_DIR}.bak" 2>/dev/null || true
+    mkdir -p "$WEBUI_DIR"
+    cp -r dist node_modules package.json "$WEBUI_DIR/"
+    
+    cd /app
+    rm -rf "$TEMP_DIR" "${WEBUI_DIR}.bak"
+    
+    echo "   ✅ hermes-web-ui 已更新至 ${CLONED_VERSION}"
+}
+
+# 如果设置了 WEBUI_AUTO_UPDATE=true，则执行更新
+if [ "${WEBUI_AUTO_UPDATE:-true}" = "true" ]; then
+    update_hermes_web_ui
+else
+    echo "   ℹ️ Web UI 自动更新已禁用 (WEBUI_AUTO_UPDATE=false)"
+fi
+
+# ==================== 启动 Web UI (BFF Server + Image Proxy) ====================
+# 架构: image-proxy.js (:7860) → BFF (:7861) → Gateway (:8642)
+#
+# image-proxy.js 在 :7860 监听:
+#   /images/      → 图片文件浏览/下载 (来自 /data/.hermes/image_cache)
+#   其他所有请求   → HTTP/WebSocket 透传给 BFF :7861
+# BFF 在 :7861 内部监听 (hermes-web-ui)
 echo "🌐 启动 Hermes Web UI..."
-echo "   BFF Server: http://0.0.0.0:7860"
-echo "   Upstream:   http://127.0.0.1:8642"
+echo "   Image+Proxy: http://0.0.0.0:7860"
+echo "   BFF Server:  http://127.0.0.1:7861"
+echo "   Upstream:    http://127.0.0.1:8642"
+echo "   📷 图片浏览: http://localhost:7860/images/"
 echo ""
 
 # 确保运行时环境变量设置完毕
-export PORT=7860
+export PORT=7861
 export UPSTREAM=http://127.0.0.1:8642
 export HERMES_BIN=/usr/local/bin/hermes
 export HERMES_HOME=/data/.hermes
@@ -594,7 +705,12 @@ cleanup() {
         python -m src.data_sync backup --force 2>/dev/null || echo "   ⚠️ 备份失败"
     fi
 
-    # 停止各进程（顺序：BFF → Gateway → Sync）
+    # 停止各进程（顺序：ImageProxy → BFF → Gateway → Sync）
+    if [ -n "$PROXY_PID" ] && kill -0 $PROXY_PID 2>/dev/null; then
+        echo "   🛑 停止 Image Proxy..."
+        kill $PROXY_PID 2>/dev/null || true
+        wait $PROXY_PID 2>/dev/null || true
+    fi
     if [ -n "$BFF_PID" ] && kill -0 $BFF_PID 2>/dev/null; then
         echo "   🛑 停止 Web UI..."
         kill $BFF_PID 2>/dev/null || true
@@ -617,15 +733,15 @@ cleanup() {
 
 trap cleanup SIGTERM SIGINT
 
-# 启动 BFF Server (替代 hermes dashboard)
+# 启动 BFF Server (内部端口 7861, 不对外暴露)
 node /opt/hermes-web-ui/dist/server/index.js &
 BFF_PID=$!
 
 # 等待 BFF 就绪
-echo "   ⏳ 等待 Web UI 就绪..."
+echo "   ⏳ 等待 BFF 就绪 (:7861)..."
 BFF_READY=false
 for i in $(seq 1 20); do
-    if curl -sf http://localhost:7860/health > /dev/null 2>&1; then
+    if curl -sf http://localhost:7861/health > /dev/null 2>&1; then
         BFF_READY=true
         break
     fi
@@ -633,9 +749,32 @@ for i in $(seq 1 20); do
 done
 
 if [ "$BFF_READY" = true ]; then
-    echo "   ✅ Web UI 已就绪 → http://localhost:7860"
+    echo "   ✅ BFF 已就绪 → http://127.0.0.1:7861"
 else
-    echo "   ⚠️ Web UI 未在 20 秒内就绪，请查看日志"
+    echo "   ⚠️ BFF 未在 20 秒内就绪，请查看日志"
+fi
+
+# 启动 Image Proxy (对外端口 7860, HF Spaces 入口)
+echo "🖼️  启动 Image Proxy..."
+BFF_PORT=7861 LISTEN_PORT=7860 IMAGE_DIR=/data/.hermes/image_cache \
+    node /app/image-proxy.js &
+PROXY_PID=$!
+
+# 等待 Image Proxy 就绪
+PROXY_READY=false
+for i in $(seq 1 10); do
+    if curl -sf http://localhost:7860/health > /dev/null 2>&1; then
+        PROXY_READY=true
+        break
+    fi
+    sleep 1
+done
+
+if [ "$PROXY_READY" = true ]; then
+    echo "   ✅ Web UI 已就绪 → http://localhost:7860"
+    echo "   📷 图片浏览 → http://localhost:7860/images/"
+else
+    echo "   ⚠️ Image Proxy 未就绪，Web UI 可能不可用"
 fi
 
 # 再次验证模型配置（BFF 启动可能修改 config.yaml）
@@ -662,5 +801,6 @@ if [ -f "$CONFIG_FILE" ]; then
     fi
 fi
 
-# 等待 BFF 主进程（前台阻塞，容器生命周期由 BFF 控制）
-wait $BFF_PID
+# 等待 Image Proxy 主进程（前台阻塞，容器生命周期由 Proxy 控制）
+# Proxy 退出通常意味着 BFF 也挂了
+wait $PROXY_PID
