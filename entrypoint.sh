@@ -109,14 +109,14 @@ detect_main_model() {
 # ---- 检测辅助模型 ----
 detect_vision_model() {
     if [ -n "$VISION_MODEL" ]; then echo "$VISION_MODEL"; return; fi
-    if [ -n "$NVIDIA_API_KEY" ]; then echo "qwen/qwen3.5-122b-a10b"; return; fi
+    if [ -n "$NVIDIA_API_KEY" ]; then echo "meta/llama-3.2-90b-vision-instruct "; return; fi
     echo ""
 }
 
 detect_aux_model() {
     if [ -n "$AUX_MODEL" ]; then echo "$AUX_MODEL"; return; fi
     if [ -n "$OPENROUTER_API_KEY" ]; then echo "google/gemini-3-flash-preview"; return; fi
-    if [ -n "$NVIDIA_API_KEY" ]; then echo "microsoft/phi-4-multimodal-instruct"; return; fi
+    if [ -n "$NVIDIA_API_KEY" ]; then echo "qwen/qwen3.5-122b-a10b"; return; fi
     echo ""
 }
 
