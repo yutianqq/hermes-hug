@@ -109,7 +109,7 @@ detect_main_model() {
 # ---- 检测辅助模型 ----
 detect_vision_model() {
     if [ -n "$VISION_MODEL" ]; then echo "$VISION_MODEL"; return; fi
-    if [ -n "$NVIDIA_API_KEY" ]; then echo "meta/llama-3.2-90b-vision-instruct "; return; fi
+    if [ -n "$NVIDIA_API_KEY" ]; then echo "meta/llama-3.2-90b-vision-instruct"; return; fi
     echo ""
 }
 
