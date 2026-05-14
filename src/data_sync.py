@@ -17,6 +17,7 @@ from typing import Optional, Dict, List
 
 from huggingface_hub import HfApi, hf_hub_download, upload_folder
 from loguru import logger
+import re
 
 # 文件监控（可选）
 try:
@@ -94,9 +95,17 @@ class DatasetManager:
             if self.path_mapping['config'].exists():
                 shutil.copy2(self.path_mapping['config'], self.temp_dir / 'config' / 'config.yaml')
             
-            # 环境变量（敏感信息）
+            # 环境变量（敏感信息）- 上传前 masking 处理
             if self.path_mapping['env'].exists():
-                shutil.copy2(self.path_mapping['env'], self.temp_dir / 'config' / '.env')
+                env_src = self.path_mapping['env']
+                env_dst = self.temp_dir / 'config' / '.env'
+                with open(env_src, 'r', encoding='utf-8') as f:
+                    env_content = f.read()
+                # Mask Hugging Face tokens to prevent upload rejection
+                env_content = re.sub(r'(HF_TOKEN|HUGGING_FACE_HUB_TOKEN)=hf_[a-zA-Z0-9]+', r'\1=***masked***', env_content)
+                env_content = re.sub(r'(HF_TOKEN|HUGGING_FACE_HUB_TOKEN)=.+', r'\1=***masked***', env_content)
+                with open(env_dst, 'w', encoding='utf-8') as f:
+                    f.write(env_content)
             
             # OAuth 认证
             if self.path_mapping['auth'].exists():
