@@ -82,7 +82,7 @@ echo "🤖 配置模型系统..."
 declare -A PROVIDER_MODELS=(
     ["xai"]="grok-4.3"
     ["nvidia"]="moonshotai/kimi-k2-thinking"
-    ["siliconflow"]="Pro/moonshotai/Kimi-K2.5"
+    ["siliconflow"]="deepseek-ai/DeepSeek-V4-Flash"
     ["openai"]="gpt-4o"
     ["anthropic"]="claude-3-5-sonnet-20241022"
     ["google"]="gemini-2.0-flash"
@@ -139,6 +139,21 @@ detect_main_model() {
     echo "default:nvidia:${PROVIDER_MODELS[nvidia]}"
 }
 
+# Hermes Gateway 实际使用的 provider 名称映射
+# 某些 provider 名称在 Gateway 中不被识别，需要映射为 'custom' 或其他有效名称
+map_provider_for_gateway() {
+    local provider="$1"
+    case "$provider" in
+        siliconflow)
+            # Gateway 不认识 'siliconflow'，使用 'custom' 并保留 base URL
+            echo "custom"
+            ;;
+        *)
+            echo "$provider"
+            ;;
+    esac
+}
+
 # ---- 检测辅助模型 ----
 detect_vision_model() {
     if [ -n "$VISION_MODEL" ]; then echo "$VISION_MODEL"; return; fi
@@ -191,13 +206,17 @@ infer_provider() {
     local model_id="$1"
     if [[ "$model_id" == google/* ]]; then echo "google"
     elif [[ "$model_id" == openrouter/* ]]; then echo "openrouter"
-    elif [[ "$model_id" == Pro/* ]]; then echo "siliconflow"
+    elif [[ "$model_id" == Pro/* ]]; then echo "custom"
     else echo "$MAIN_PROVIDER"; fi
 }
 
-VISION_PROVIDER_VAL=$(infer_provider "$VISION_MODEL_VAL")
-AUX_PROVIDER_VAL=$(infer_provider "$AUX_MODEL_VAL")
-DELEGATION_PROVIDER_VAL=$(infer_provider "$DELEGATION_MODEL_VAL")
+# 映射 provider 为 Gateway 可识别的名称
+GATEWAY_MAIN_PROVIDER=$(map_provider_for_gateway "$MAIN_PROVIDER")
+VISION_PROVIDER_VAL=$(map_provider_for_gateway "$(infer_provider "$VISION_MODEL_VAL")")
+AUX_PROVIDER_VAL=$(map_provider_for_gateway "$(infer_provider "$AUX_MODEL_VAL")")
+DELEGATION_PROVIDER_VAL=$(map_provider_for_gateway "$(infer_provider "$DELEGATION_MODEL_VAL")")
+
+echo "🔄 Gateway provider 映射: $MAIN_PROVIDER → $GATEWAY_MAIN_PROVIDER"
 
 cat > "$CONFIG_FILE" << EOF
 # Hermes Agent Configuration
@@ -206,7 +225,7 @@ cat > "$CONFIG_FILE" << EOF
 # 主模型配置
 model:
   default: "$MAIN_MODEL"
-  provider: "$MAIN_PROVIDER"
+  provider: "$GATEWAY_MAIN_PROVIDER"
   base_url: "$MAIN_BASE_URL"
 
 # 辅助模型配置 (per-task overrides)
@@ -515,22 +534,27 @@ hermes config set model.default "$MAIN_MODEL" 2>/dev/null || {
         yq -i ".model.default = \"$MAIN_MODEL\"" "$CONFIG_FILE"
     fi
 }
-hermes config set model.provider "$MAIN_PROVIDER" 2>/dev/null || true
+hermes config set model.provider "$GATEWAY_MAIN_PROVIDER" 2>/dev/null || true
 hermes config set model.base_url "$MAIN_BASE_URL" 2>/dev/null || true
 
 # 验证 config.yaml 中模型是否正确
 if command -v yq &>/dev/null; then
     ACTUAL_MODEL=$(yq '.model.default' "$CONFIG_FILE" 2>/dev/null)
+    ACTUAL_PROVIDER=$(yq '.model.provider' "$CONFIG_FILE" 2>/dev/null)
     if [ "$ACTUAL_MODEL" != "$MAIN_MODEL" ]; then
         echo "   ⚠️ 模型被覆盖! 期望: $MAIN_MODEL, 实际: $ACTUAL_MODEL"
         echo "   🔄 重新写入模型配置..."
         yq -i ".model.default = \"$MAIN_MODEL\"" "$CONFIG_FILE"
-        yq -i ".model.provider = \"$MAIN_PROVIDER\"" "$CONFIG_FILE"
+        yq -i ".model.provider = \"$GATEWAY_MAIN_PROVIDER\"" "$CONFIG_FILE"
         yq -i ".model.base_url = \"$MAIN_BASE_URL\"" "$CONFIG_FILE"
+    elif [ "$ACTUAL_PROVIDER" != "$GATEWAY_MAIN_PROVIDER" ]; then
+        echo "   ⚠️ provider 被覆盖! 期望: $GATEWAY_MAIN_PROVIDER, 实际: $ACTUAL_PROVIDER"
+        echo "   🔄 重新写入 provider 配置..."
+        yq -i ".model.provider = \"$GATEWAY_MAIN_PROVIDER\"" "$CONFIG_FILE"
     fi
 fi
 
-echo "   ✅ 模型配置已锁定: $MAIN_PROVIDER/$MAIN_MODEL"
+echo "   ✅ 模型配置已锁定: $GATEWAY_MAIN_PROVIDER/$MAIN_MODEL"
 
 # ==================== 启动 Gateway (API Server + 消息平台) ====================
 echo "📡 启动 Hermes Gateway + API Server..."
@@ -539,7 +563,8 @@ echo "📡 启动 Hermes Gateway + API Server..."
 MAIN_API_KEY_VAR="${PROVIDER_API_KEYS[$MAIN_PROVIDER]}"
 MAIN_API_KEY_VAL="${!MAIN_API_KEY_VAR}"
 echo "🔍 Gateway 配置诊断:"
-echo "   Provider: $MAIN_PROVIDER"
+echo "   原始 Provider: $MAIN_PROVIDER"
+echo "   Gateway Provider: $GATEWAY_MAIN_PROVIDER"
 echo "   Model: $MAIN_MODEL"
 echo "   Base URL: $MAIN_BASE_URL"
 if [ -n "$MAIN_API_KEY_VAL" ]; then
@@ -775,6 +800,19 @@ if [ -n "$HERMES_PKG_PATH" ] && [ -d "$HERMES_PKG_PATH" ]; then
         ln -s "$HERMES_PKG_PATH" "$HERMES_REAL_HOME/hermes"
         echo "   ✅ hermes 模块链接已创建 → $HERMES_PKG_PATH"
     fi
+    
+    # 设置 PYTHONPATH，确保 bridge 脚本能找到 hermes 包
+    PYTHON_SITE_PACKAGES=$(python3 -c "import site; print(site.getsitepackages()[0])" 2>/dev/null)
+    if [ -n "$PYTHON_SITE_PACKAGES" ]; then
+        export PYTHONPATH="${PYTHONPATH:+$PYTHONPATH:}$PYTHON_SITE_PACKAGES"
+        echo "   ✅ PYTHONPATH 已设置: $PYTHONPATH"
+    fi
+    
+    # 诊断：尝试运行 bridge 脚本查看具体错误
+    echo "🔍 测试 bridge 脚本..."
+    if [ -f "$BRIDGE_SCRIPT" ]; then
+        python3 "$BRIDGE_SCRIPT" --help 2>&1 | head -5 || echo "   ⚠️ bridge 脚本测试失败"
+    fi
 else
     echo "   ❌ 所有方法都无法找到 hermes 包路径!"
     echo "   📋 诊断信息:"
@@ -885,17 +923,17 @@ if [ -f "$CONFIG_FILE" ]; then
             echo "   📋 期望: $MAIN_MODEL, 实际: $ACTUAL_MODEL"
             echo "   🔒 重新写入正确的模型配置..."
             yq -i ".model.default = \"$MAIN_MODEL\"" "$CONFIG_FILE"
-            yq -i ".model.provider = \"$MAIN_PROVIDER\"" "$CONFIG_FILE"
+            yq -i ".model.provider = \"$GATEWAY_MAIN_PROVIDER\"" "$CONFIG_FILE"
             yq -i ".model.base_url = \"$MAIN_BASE_URL\"" "$CONFIG_FILE"
-            echo "   ✅ 模型已修正: $MAIN_PROVIDER/$MAIN_MODEL"
+            echo "   ✅ 模型已修正: $GATEWAY_MAIN_PROVIDER/$MAIN_MODEL"
         elif [ -z "$ACTUAL_MODEL" ] || [ "$ACTUAL_MODEL" = "null" ]; then
             echo "   ⚠️ 检测到模型字段为空! 重新写入..."
             yq -i ".model.default = \"$MAIN_MODEL\"" "$CONFIG_FILE"
-            yq -i ".model.provider = \"$MAIN_PROVIDER\"" "$CONFIG_FILE"
+            yq -i ".model.provider = \"$GATEWAY_MAIN_PROVIDER\"" "$CONFIG_FILE"
             yq -i ".model.base_url = \"$MAIN_BASE_URL\"" "$CONFIG_FILE"
-            echo "   ✅ 模型已修正: $MAIN_PROVIDER/$MAIN_MODEL"
+            echo "   ✅ 模型已修正: $GATEWAY_MAIN_PROVIDER/$MAIN_MODEL"
         else
-            echo "   ✅ 模型配置验证通过: $MAIN_PROVIDER/$MAIN_MODEL"
+            echo "   ✅ 模型配置验证通过: $GATEWAY_MAIN_PROVIDER/$MAIN_MODEL"
         fi
     fi
 fi
