@@ -4,7 +4,7 @@
 
 # 主模型配置
 model:
-  default: "moonshotai/kimi-k2-thinking"
+  default: "qwen/qwen3.5-397b-a17b"
   provider: "nvidia"
   base_url: "https://integrate.api.nvidia.com/v1"
 
@@ -14,11 +14,11 @@ auxiliary:
     provider: "auto"
     model: ""
     timeout: 120
-    download_timeout: 30
+    download_timeout: 60
   web_extract:
     provider: "auto"
     model: ""
-    timeout: 360
+    timeout: 120
   compression:
     provider: "auto"
     model: ""
@@ -26,7 +26,7 @@ auxiliary:
   title_generation:
     provider: "auto"
     model: ""
-    timeout: 30
+    timeout: 60
   session_search:
     provider: "auto"
     model: ""
