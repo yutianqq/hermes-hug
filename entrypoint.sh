@@ -157,14 +157,14 @@ map_provider_for_gateway() {
 # ---- 检测辅助模型 ----
 detect_vision_model() {
     if [ -n "$VISION_MODEL" ]; then echo "$VISION_MODEL"; return; fi
-    if [ -n "$NVIDIA_API_KEY" ]; then echo "meta/llama-3.2-90b-vision-instruct"; return; fi
+    if [ -n "$NVIDIA_API_KEY" ]; then echo "qwen/qwen3.5-397b-a17b"; return; fi
     echo ""
 }
 
 detect_aux_model() {
     if [ -n "$AUX_MODEL" ]; then echo "$AUX_MODEL"; return; fi
     if [ -n "$OPENROUTER_API_KEY" ]; then echo "google/gemini-3-flash-preview"; return; fi
-    if [ -n "$NVIDIA_API_KEY" ]; then echo "stepfun-ai/step-3.5-flash"; return; fi
+    if [ -n "$NVIDIA_API_KEY" ]; then echo "openai/gpt-oss-120b"; return; fi
     echo ""
 }
 
