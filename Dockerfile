@@ -57,10 +57,10 @@ RUN echo "Installing Bun runtime" \
 # 将完整的 baoyu-imagine 脚本预置到 ~/.baoyu-skills/ 目录
 # 此目录是 main.ts loadExtendConfig() 的查找路径之一
 # 避免依赖 Web UI 技能安装（可能只下载编译产物而丢失 .ts 源文件）
-RUN mkdir -p /home/appuser/.baoyu-skills/baoyu-imagine && \
+RUN mkdir -p /home/appuser/.baoyu-skills/baoyu-image-gen && \
     git clone --depth 1 https://github.com/JimLiu/baoyu-skills.git /tmp/baoyu-skills && \
-    cp -r /tmp/baoyu-skills/skills/baoyu-imagine/scripts \
-          /home/appuser/.baoyu-skills/baoyu-imagine/scripts && \
+    cp -r /tmp/baoyu-skills/skills/baoyu-image-gen/scripts \
+          /home/appuser/.baoyu-skills/baoyu-image-gen/scripts && \
     rm -rf /tmp/baoyu-skills
 
 # ==================== 工具安装 ====================
