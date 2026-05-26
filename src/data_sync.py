@@ -3,7 +3,6 @@
 Hermes Agent Data Sync Service
 Handles data persistence to/from Hugging Face Dataset
 """
-
 import os
 import sys
 import time
@@ -11,6 +10,7 @@ import json
 import shutil
 import tarfile
 import argparse
+import hashlib
 from pathlib import Path
 from datetime import datetime
 from typing import Optional, Dict, List
@@ -38,22 +38,28 @@ class DatasetManager:
         self.api = HfApi(token=self.token)
         self.hermes_home = Path(os.environ.get('HERMES_HOME', '/data/.hermes'))
         self.temp_dir = Path('/tmp/hermes_sync')
+        self.state_file = self.hermes_home / '.sync_state.json'
+        
+        # 增量备份配置（可通过环境变量控制）
+        self.enable_incremental = os.environ.get('SYNC_INCREMENTAL', 'true').lower() in ('true', '1', 'yes')
+        self.sync_interval_override = os.environ.get('SYNC_INTERVAL', None)
         
         # 数据路径映射
+        # skip_backup=True 表示该路径在增量模式下跳过备份（大文件/临时文件）
         self.path_mapping = {
-            'config': self.hermes_home / 'config.yaml',
-            'env': self.hermes_home / '.env',
-            'auth': self.hermes_home / 'auth.json',
-            'soul': self.hermes_home / 'SOUL.md',
-            'memories': self.hermes_home / 'memories',
-            'skills': self.hermes_home / 'skills',
-            'sessions': self.hermes_home / 'sessions',
-            'state_db': self.hermes_home / 'state.db',
-            'logs': self.hermes_home / 'logs',
-            'cron': self.hermes_home / 'cron',
-            'webui_token': Path('/data/.hermes-web-ui') / '.token',
-            'image_cache': self.hermes_home / 'image_cache',
-            'baoyu_skills': Path('/home/appuser/.baoyu-skills'),
+            'config': {'path': self.hermes_home / 'config.yaml', 'skip_backup': False},
+            'env': {'path': self.hermes_home / '.env', 'skip_backup': False},
+            'auth': {'path': self.hermes_home / 'auth.json', 'skip_backup': False},
+            'soul': {'path': self.hermes_home / 'SOUL.md', 'skip_backup': False},
+            'memories': {'path': self.hermes_home / 'memories', 'skip_backup': False},
+            'skills': {'path': self.hermes_home / 'skills', 'skip_backup': False},
+            'sessions': {'path': self.hermes_home / 'sessions', 'skip_backup': False},
+            'state_db': {'path': self.hermes_home / 'state.db', 'skip_backup': False},
+            'logs': {'path': self.hermes_home / 'logs', 'skip_backup': True},  # 日志大且不重要
+            'cron': {'path': self.hermes_home / 'cron', 'skip_backup': False},
+            'webui_token': {'path': Path('/data/.hermes-web-ui') / '.token', 'skip_backup': False},
+            'image_cache': {'path': self.hermes_home / 'image_cache', 'skip_backup': True},  # 图片缓存大
+            'baoyu_skills': {'path': Path('/home/appuser/.baoyu-skills'), 'skip_backup': False},
         }
         
     def validate(self) -> bool:
@@ -67,37 +73,125 @@ class DatasetManager:
             
         return True
     
+    def _calculate_file_hash(self, file_path: Path) -> str:
+        """计算文件 SHA256 哈希（只读前 128KB 加速）"""
+        if not file_path.exists():
+            return ""
+        try:
+            sha256 = hashlib.sha256()
+            with open(file_path, 'rb') as f:
+                data = f.read(131072)  # 128KB
+                sha256.update(data)
+            return sha256.hexdigest()
+        except Exception:
+            return ""
+    
+    def _calculate_dir_hash(self, dir_path: Path) -> str:
+        """计算目录中所有文件的组合哈希"""
+        if not dir_path.exists():
+            return ""
+        try:
+            sha256 = hashlib.sha256()
+            for root, dirs, files in os.walk(dir_path):
+                # 跳过隐藏文件
+                files = [f for f in files if not f.startswith('.')]
+                for f in sorted(files):
+                    file_path = Path(root) / f
+                    if file_path.exists():
+                        try:
+                            with open(file_path, 'rb') as fp:
+                                data = fp.read(65536)  # 64KB
+                                sha256.update(data)
+                        except Exception:
+                            pass
+            return sha256.hexdigest()
+        except Exception:
+            return ""
+    
+    def _load_sync_state(self) -> Dict:
+        """加载上次同步状态"""
+        if self.state_file.exists():
+            try:
+                with open(self.state_file, 'r') as f:
+                    return json.load(f)
+            except Exception:
+                pass
+        return {'files': {}, 'dirs': {}, 'last_sync': 0, 'version': 1}
+    
+    def _save_sync_state(self, state: Dict):
+        """保存同步状态"""
+        try:
+            self.state_file.parent.mkdir(parents=True, exist_ok=True)
+            with open(self.state_file, 'w') as f:
+                json.dump(state, f, indent=2)
+        except Exception as e:
+            logger.warning(f"Failed to save sync state: {e}")
+    
+    def _has_changes(self, state: Dict) -> bool:
+        """检查是否有文件变化（增量备份核心）"""
+        if not state.get('last_sync'):
+            return True  # 首次同步
+        
+        for key, info in self.path_mapping.items():
+            if info.get('skip_backup'):
+                continue
+            path = info['path']
+            if path.is_file():
+                current_hash = self._calculate_file_hash(path)
+                old_hash = state.get('files', {}).get(key, '')
+                if current_hash and current_hash != old_hash:
+                    logger.debug(f"File changed: {key}")
+                    return True
+            elif path.is_dir():
+                current_hash = self._calculate_dir_hash(path)
+                old_hash = state.get('dirs', {}).get(key, '')
+                if current_hash and current_hash != old_hash:
+                    logger.debug(f"Dir changed: {key}")
+                    return True
+        
+        return False
+    
     def prepare_backup_data(self) -> Path:
-        """准备备份数据到临时目录"""
+        """准备备份数据到临时目录（支持增量备份）"""
         logger.info("Preparing backup data...")
+        
+        # 增量备份检查 - 如果没有变化则跳过
+        if self.enable_incremental:
+            state = self._load_sync_state()
+            if not self._has_changes(state):
+                logger.info("No changes detected, skipping backup (incremental mode)")
+                # 更新最后同步时间
+                state['last_sync'] = time.time()
+                self._save_sync_state(state)
+                return Path('/dev/null')  # 特殊标记，upload_to_dataset 会检测到
         
         # 清理并创建临时目录
         if self.temp_dir.exists():
             shutil.rmtree(self.temp_dir)
         self.temp_dir.mkdir(parents=True)
         
-        # 创建目录结构
+        # 创建目录结构（不再创建 logs/ 和 image_cache/）
         (self.temp_dir / 'config').mkdir()
         (self.temp_dir / 'personality').mkdir()
         (self.temp_dir / 'memories').mkdir()
         (self.temp_dir / 'skills').mkdir()
         (self.temp_dir / 'sessions').mkdir()
         (self.temp_dir / 'state').mkdir()
-        (self.temp_dir / 'logs').mkdir()
         (self.temp_dir / 'cron').mkdir()
         (self.temp_dir / 'webui').mkdir()
-        (self.temp_dir / 'image_cache').mkdir()
         (self.temp_dir / 'baoyu_skills').mkdir()
         
         # 复制文件
         try:
             # 配置文件
-            if self.path_mapping['config'].exists():
-                shutil.copy2(self.path_mapping['config'], self.temp_dir / 'config' / 'config.yaml')
+            config_info = self.path_mapping['config']
+            if not config_info.get('skip_backup') and config_info['path'].exists():
+                shutil.copy2(config_info['path'], self.temp_dir / 'config' / 'config.yaml')
             
             # 环境变量（敏感信息）- 上传前 masking 处理
-            if self.path_mapping['env'].exists():
-                env_src = self.path_mapping['env']
+            env_info = self.path_mapping['env']
+            if not env_info.get('skip_backup') and env_info['path'].exists():
+                env_src = env_info['path']
                 env_dst = self.temp_dir / 'config' / '.env'
                 with open(env_src, 'r', encoding='utf-8') as f:
                     env_content = f.read()
@@ -108,73 +202,65 @@ class DatasetManager:
                     f.write(env_content)
             
             # OAuth 认证
-            if self.path_mapping['auth'].exists():
-                shutil.copy2(self.path_mapping['auth'], self.temp_dir / 'config' / 'auth.json')
+            auth_info = self.path_mapping['auth']
+            if not auth_info.get('skip_backup') and auth_info['path'].exists():
+                shutil.copy2(auth_info['path'], self.temp_dir / 'config' / 'auth.json')
             
             # 人格定义
-            if self.path_mapping['soul'].exists():
-                shutil.copy2(self.path_mapping['soul'], self.temp_dir / 'personality' / 'SOUL.md')
+            soul_info = self.path_mapping['soul']
+            if not soul_info.get('skip_backup') and soul_info['path'].exists():
+                shutil.copy2(soul_info['path'], self.temp_dir / 'personality' / 'SOUL.md')
             
             # 记忆
-            if self.path_mapping['memories'].exists():
-                shutil.copytree(self.path_mapping['memories'], self.temp_dir / 'memories', dirs_exist_ok=True)
+            mem_info = self.path_mapping['memories']
+            if not mem_info.get('skip_backup') and mem_info['path'].exists():
+                shutil.copytree(mem_info['path'], self.temp_dir / 'memories', dirs_exist_ok=True)
             
             # 技能
-            if self.path_mapping['skills'].exists():
-                shutil.copytree(self.path_mapping['skills'], self.temp_dir / 'skills', dirs_exist_ok=True)
+            skill_info = self.path_mapping['skills']
+            if not skill_info.get('skip_backup') and skill_info['path'].exists():
+                shutil.copytree(skill_info['path'], self.temp_dir / 'skills', dirs_exist_ok=True)
             
             # 会话
-            if self.path_mapping['sessions'].exists():
-                shutil.copytree(self.path_mapping['sessions'], self.temp_dir / 'sessions', dirs_exist_ok=True)
+            sess_info = self.path_mapping['sessions']
+            if not sess_info.get('skip_backup') and sess_info['path'].exists():
+                shutil.copytree(sess_info['path'], self.temp_dir / 'sessions', dirs_exist_ok=True)
             
             # 数据库
-            if self.path_mapping['state_db'].exists():
-                shutil.copy2(self.path_mapping['state_db'], self.temp_dir / 'state' / 'state.db')
+            db_info = self.path_mapping['state_db']
+            if not db_info.get('skip_backup') and db_info['path'].exists():
+                shutil.copy2(db_info['path'], self.temp_dir / 'state' / 'state.db')
             
-            # 日志
-            if self.path_mapping['logs'].exists():
-                shutil.copytree(self.path_mapping['logs'], self.temp_dir / 'logs', dirs_exist_ok=True)
+            # 日志 - 跳过（大且不重要）
+            # if self.path_mapping['logs'].exists():
+            #     shutil.copytree(self.path_mapping['logs'], self.temp_dir / 'logs', dirs_exist_ok=True)
             
             # 定时任务
-            if self.path_mapping['cron'].exists():
-                shutil.copytree(self.path_mapping['cron'], self.temp_dir / 'cron', dirs_exist_ok=True)
+            cron_info = self.path_mapping['cron']
+            if not cron_info.get('skip_backup') and cron_info['path'].exists():
+                shutil.copytree(cron_info['path'], self.temp_dir / 'cron', dirs_exist_ok=True)
             
-            # Image Cache
-            if self.path_mapping['image_cache'].exists():
-                shutil.copytree(self.path_mapping['image_cache'], self.temp_dir / 'image_cache', dirs_exist_ok=True)
+            # Image Cache - 跳过（大文件）
+            # if self.path_mapping['image_cache'].exists():
+            #     shutil.copytree(self.path_mapping['image_cache'], self.temp_dir / 'image_cache', dirs_exist_ok=True)
             
-            # baoyu-skills 用户配置 (EXTEND.md 等)
-            if self.path_mapping['baoyu_skills'].exists():
-                shutil.copytree(self.path_mapping['baoyu_skills'], self.temp_dir / 'baoyu_skills', dirs_exist_ok=True)
+            # baoyu-skills 用户配置
+            baoyu_info = self.path_mapping['baoyu_skills']
+            if not baoyu_info.get('skip_backup') and baoyu_info['path'].exists():
+                shutil.copytree(baoyu_info['path'], self.temp_dir / 'baoyu_skills', dirs_exist_ok=True)
             
             # WebUI 认证 Token
-            if self.path_mapping['webui_token'].exists():
+            webui_info = self.path_mapping['webui_token']
+            if not webui_info.get('skip_backup') and webui_info['path'].exists():
                 (self.temp_dir / 'webui').mkdir(exist_ok=True)
-                shutil.copy2(self.path_mapping['webui_token'], self.temp_dir / 'webui' / '.token')
-            
-            # 修复临时目录权限（源文件可能被设为只读，如 baoyu-imagine scripts 的 555）
-            # upload_folder 需要能正常读取所有文件
-            logger.info("Fixing permissions in temp backup dir...")
-            import stat
-            for root, dirs, files in os.walk(self.temp_dir):
-                for d in dirs:
-                    dir_path = os.path.join(root, d)
-                    try:
-                        os.chmod(dir_path, stat.S_IRWXU | stat.S_IRGRP | stat.S_IXGRP | stat.S_IROTH | stat.S_IXOTH)
-                    except Exception:
-                        pass
-                for f in files:
-                    file_path = os.path.join(root, f)
-                    try:
-                        os.chmod(file_path, stat.S_IRUSR | stat.S_IWUSR | stat.S_IRGRP | stat.S_IROTH)
-                    except Exception:
-                        pass
+                shutil.copy2(webui_info['path'], self.temp_dir / 'webui' / '.token')
             
             # 添加元数据
             metadata = {
                 'timestamp': datetime.now().isoformat(),
                 'version': '0.10.0',
-                'hermes_home': str(self.hermes_home)
+                'hermes_home': str(self.hermes_home),
+                'incremental': self.enable_incremental,
             }
             with open(self.temp_dir / 'metadata.json', 'w') as f:
                 json.dump(metadata, f, indent=2)
@@ -191,6 +277,11 @@ class DatasetManager:
         try:
             backup_dir = self.prepare_backup_data()
             
+            # 检查是否是增量备份的跳过标记
+            if backup_dir == Path('/dev/null'):
+                logger.info("Backup skipped (no changes)")
+                return True
+            
             logger.info(f"Uploading to dataset: {self.dataset_repo}")
             
             # 上传文件夹到 dataset
@@ -200,6 +291,21 @@ class DatasetManager:
                 repo_type="dataset",
                 commit_message=f"Hermes Agent backup - {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}"
             )
+            
+            # 更新同步状态
+            if self.enable_incremental:
+                state = self._load_sync_state()
+                state['last_sync'] = time.time()
+                # 更新文件哈希
+                for key, info in self.path_mapping.items():
+                    if info.get('skip_backup'):
+                        continue
+                    path = info['path']
+                    if path.is_file():
+                        state.setdefault('files', {})[key] = self._calculate_file_hash(path)
+                    elif path.is_dir():
+                        state.setdefault('dirs', {})[key] = self._calculate_dir_hash(path)
+                self._save_sync_state(state)
             
             logger.success("Backup uploaded successfully")
             return True
@@ -248,22 +354,13 @@ class DatasetManager:
         # 确保目标目录存在
         self.hermes_home.mkdir(parents=True, exist_ok=True)
         
-        # 恢复策略控制：
-        # SKIP_CONFIG_RESTORE=true（默认）：跳过由 entrypoint.sh 动态生成的配置，防止旧备份覆盖新配置
-        #   跳过项：config.yaml、baoyu_skills/
-        #   恢复项：skills/（Skills Hub 安装的技能，entrypoint.sh 不会重新安装 cover/illustrator 等）
-        #   保留项：memories、sessions、state.db、.env、auth.json、logs、cron、webui/.token、SOUL.md（用户数据）
-        # SKIP_CONFIG_RESTORE=false：恢复所有备份（配置稳定后使用）
+        # 恢复策略控制
         skip_restore = os.environ.get('SKIP_CONFIG_RESTORE', 'true').lower() in ('true', '1', 'yes')
         
-        # 定义跳过恢复的路径（entrypoint.sh 会重新生成这些配置）
-        # NOTE: skills 目录不跳过！它包含 Skills Hub 安装的技能（cover-image, article-illustrator 等），
-        # entrypoint.sh 只重新安装 baoyu-imagine，不会安装其他技能。
-        # 恢复后 entrypoint.sh 会覆盖 baoyu-imagine 确保其最新（第652-654行 cp -r）。
         if skip_restore:
             skip_paths = {
-                'config/config.yaml',   # 模型/供应商配置由 entrypoint.sh 根据环境变量生成
-                'baoyu_skills',         # baoyu-skills EXTEND.md 由 entrypoint.sh 重新生成
+                'config/config.yaml',
+                'baoyu_skills',
             }
             logger.info(f"SKIP_CONFIG_RESTORE=true, skipping: {', '.join(skip_paths)}")
         else:
@@ -271,26 +368,23 @@ class DatasetManager:
             logger.info("SKIP_CONFIG_RESTORE=false, restoring all backed-up configurations")
         
         restore_mapping = {
-            'config/.env': self.path_mapping['env'],
-            'config/auth.json': self.path_mapping['auth'],
-            'personality/SOUL.md': self.path_mapping['soul'],
-            'memories': self.path_mapping['memories'],
-            'skills': self.path_mapping['skills'],
-            'sessions': self.path_mapping['sessions'],
-            'state/state.db': self.path_mapping['state_db'],
-            'logs': self.path_mapping['logs'],
-            'cron': self.path_mapping['cron'],
-            'webui/.token': self.path_mapping['webui_token'],
-            'image_cache': self.path_mapping['image_cache'],
-            'baoyu_skills': self.path_mapping['baoyu_skills'],
+            'config/.env': self.path_mapping['env']['path'],
+            'config/auth.json': self.path_mapping['auth']['path'],
+            'personality/SOUL.md': self.path_mapping['soul']['path'],
+            'memories': self.path_mapping['memories']['path'],
+            'skills': self.path_mapping['skills']['path'],
+            'sessions': self.path_mapping['sessions']['path'],
+            'state/state.db': self.path_mapping['state_db']['path'],
+            'logs': self.path_mapping['logs']['path'],
+            'cron': self.path_mapping['cron']['path'],
+            'webui/.token': self.path_mapping['webui_token']['path'],
+            'image_cache': self.path_mapping['image_cache']['path'],
+            'baoyu_skills': self.path_mapping['baoyu_skills']['path'],
         }
         
-        # config.yaml 特殊处理：
-        # 即使不在 skip_paths 中，如果 skip_restore=true，也不直接覆盖，而是保存到 .restored 供合并
         if not skip_restore:
-            restore_mapping['config/config.yaml'] = self.path_mapping['config']
+            restore_mapping['config/config.yaml'] = self.path_mapping['config']['path']
         else:
-            # 恢复到 .restored 文件，供 entrypoint.sh 合并用户修改的配置区块（如 channels、display 等）
             restored_path = self.hermes_home / 'config.yaml.restored'
             src = download_dir / 'config' / 'config.yaml'
             if src.exists():
@@ -298,7 +392,6 @@ class DatasetManager:
                 logger.info("Restored config.yaml to config.yaml.restored for merge")
         
         for src_rel, dst in restore_mapping.items():
-            # 检查是否在跳过列表中
             if src_rel in skip_paths:
                 logger.info(f"Skipping restore of {src_rel} (will be regenerated by entrypoint.sh)")
                 continue
@@ -326,14 +419,13 @@ class DatasetManager:
 class ConfigFileHandler(FileSystemEventHandler):
     """配置文件变化处理器 - 实时同步到 Dataset 并触发重载"""
     
-    # 启动静默期（秒）：在此期间内的文件变更不予备份，避免启动阶段冗余上传
     STARTUP_GRACE_PERIOD = 30
     
     def __init__(self, manager: DatasetManager):
         self.manager = manager
         self.last_backup_time = 0
-        self.backup_cooldown = 5  # 5秒内不重复备份
-        self.start_time = time.time()  # 记录处理器创建时间
+        self.backup_cooldown = 10
+        self.start_time = time.time()
         self._startup_logged = False
         
     def on_modified(self, event):
@@ -341,7 +433,6 @@ class ConfigFileHandler(FileSystemEventHandler):
         if event.is_directory:
             return
         
-        # 启动静默期：跳过启动阶段的配置变更备份
         elapsed = time.time() - self.start_time
         if elapsed < self.STARTUP_GRACE_PERIOD:
             if not self._startup_logged:
@@ -349,7 +440,6 @@ class ConfigFileHandler(FileSystemEventHandler):
                 self._startup_logged = True
             return
             
-        # 只关注关键配置文件
         watched_files = ['config.yaml', '.env', 'auth.json']
         if any(event.src_path.endswith(f) for f in watched_files):
             current_time = time.time()
@@ -360,17 +450,12 @@ class ConfigFileHandler(FileSystemEventHandler):
                     self.manager.upload_to_dataset()
                     self.last_backup_time = current_time
                     logger.success("Immediate backup completed")
-                    
-                    # 尝试触发 Hermes 配置重载
                     self._trigger_reload()
-                    
                 except Exception as e:
                     logger.error(f"Immediate backup failed: {e}")
     
     def _trigger_reload(self):
         """尝试触发 Hermes 配置重载"""
-        # 注意：Hermes 目前没有 config reload 命令
-        # 配置将在下次 Space 重启时自动生效
         logger.info("Configuration saved. Please restart Space to apply changes immediately.")
 
 
@@ -378,7 +463,13 @@ def run_daemon():
     """后台守护进程模式 - 定期同步 + 实时文件监听"""
     logger.info("Starting data sync daemon...")
     
-    sync_interval = int(os.environ.get('SYNC_INTERVAL', '60'))  # 默认60秒（实时模式）
+    default_interval = 300
+    sync_interval = int(os.environ.get('SYNC_INTERVAL', str(default_interval)))
+    
+    if os.environ.get('SYNC_INCREMENTAL', 'true').lower() in ('true', '1', 'yes'):
+        if sync_interval < 120:
+            logger.warning(f"SYNC_INTERVAL={sync_interval}s is too short for incremental mode, consider >= 120s")
+    
     manager = DatasetManager()
     
     if not manager.validate():
@@ -386,8 +477,8 @@ def run_daemon():
         sys.exit(1)
     
     logger.info(f"Sync interval: {sync_interval} seconds")
+    logger.info(f"Incremental backup: {manager.enable_incremental}")
     
-    # 如果 watchdog 可用，启动文件监听
     observer = None
     if WATCHDOG_AVAILABLE:
         try:
@@ -416,7 +507,6 @@ def run_daemon():
             except Exception as e:
                 logger.error(f"Sync error: {e}")
     finally:
-        # 清理文件监听器
         if observer:
             logger.info("Stopping file watcher...")
             observer.stop()
@@ -442,11 +532,9 @@ def main():
     if args.action == 'backup':
         success = manager.upload_to_dataset(force=args.force)
         sys.exit(0 if success else 1)
-    
     elif args.action == 'restore':
         success = manager.download_from_dataset()
         sys.exit(0 if success else 1)
-    
     elif args.action == 'daemon':
         run_daemon()
 
