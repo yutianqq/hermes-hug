@@ -473,45 +473,87 @@ done
 
 RESTORED_COUNT=$(grep -c '=' "$ENV_FILE")
 echo "   ✅ 已写入 ${RESTORED_COUNT} 个环境变量（含恢复的持久化变量）"
+
 # ==================== 启动 Agent Bridge (必须在 Gateway 之前) ====================
 echo "🔌 启动 Agent Bridge..."
 BRIDGE_ENDPOINT="ipc:///tmp/hermes-agent-bridge.sock"
-BRIDGE_AGENT_ROOT="${HERMES_AGENT_ROOT:-$HOME/.hermes/hermes-agent}"
+
+# 自动检测正确的 agent-root（优先尝试 site-packages）
+BRIDGE_AGENT_ROOT=""
+for candidate in "/usr/local/lib/python3.11/site-packages/" "$HOME/.hermes/hermes-agent" "/opt/hermes/hermes-agent"; do
+  if [ -f "$candidate/run_agent.py" ] || [ -d "$candidate/hermes_cli" ]; then
+    BRIDGE_AGENT_ROOT="$candidate"
+    break
+  fi
+done
+if [ -z "$BRIDGE_AGENT_ROOT" ]; then
+  BRIDGE_AGENT_ROOT="/usr/local/lib/python3.11/site-packages/"
+fi
+
 BRIDGE_HERMES_HOME="${HERMES_HOME:-$HOME/.hermes}"
 
 # 确保 bridge 脚本存在
 BRIDGE_SCRIPT="/opt/hermes-web-ui/dist/server/agent-bridge/hermes_bridge.py"
 
 if [ -f "$BRIDGE_SCRIPT" ]; then
-    # 启动 bridge 服务（后台运行）
-    python3 "$BRIDGE_SCRIPT" \
-        --endpoint "$BRIDGE_ENDPOINT" \
-        --agent-root "$BRIDGE_AGENT_ROOT" \
-        --hermes-home "$BRIDGE_HERMES_HOME" \
-        --worker-profile default \
-        > /data/.hermes/logs/bridge.log 2>&1 &
-    BRIDGE_PID=$!
-    echo "   ✅ Bridge 服务已启动 (PID: $BRIDGE_PID)"
-    
-    # 等待 bridge socket 文件创建
-    echo "   ⏳ 等待 Bridge socket 就绪..."
-    BRIDGE_READY=false
-    for i in $(seq 1 30); do
-        if [ -S "/tmp/hermes-agent-bridge.sock" ]; then
-            BRIDGE_READY=true
-            break
-        fi
-        sleep 1
-    done
-    
-    if [ "$BRIDGE_READY" = true ]; then
-        echo "   ✅ Bridge socket 已就绪：/tmp/hermes-agent-bridge.sock"
-    else
-        echo "   ⚠️ Bridge socket 未就绪，但继续启动 Gateway"
-        echo "   📋 查看 bridge 日志：tail -f /data/.hermes/logs/bridge.log"
+  # 清理旧的 socket 文件
+  rm -f /tmp/hermes-agent-bridge.sock
+  
+  # 启动 bridge 服务（后台运行）
+  python3 "$BRIDGE_SCRIPT" \
+  --endpoint "$BRIDGE_ENDPOINT" \
+  --agent-root "$BRIDGE_AGENT_ROOT" \
+  --hermes-home "$BRIDGE_HERMES_HOME" \
+  --worker-profile default \
+  > /data/.hermes/logs/bridge.log 2>&1 &
+  BRIDGE_PID=$!
+  echo " ✅ Bridge 服务已启动 (PID: $BRIDGE_PID, Agent-Root: $BRIDGE_AGENT_ROOT)"
+  
+  # 智能等待 bridge socket 创建（最多 10 秒）
+  echo " ⏳ 等待 Bridge socket 就绪..."
+  BRIDGE_READY=false
+  for i in $(seq 1 10); do
+    if [ -S "/tmp/hermes-agent-bridge.sock" ]; then
+      BRIDGE_READY=true
+      break
     fi
+    # 检查进程是否还活着
+    if ! kill -0 $BRIDGE_PID 2>/dev/null; then
+      echo " ⚠️ Bridge 进程意外退出，查看日志：tail -f /data/.hermes/logs/bridge.log"
+      break
+    fi
+    sleep 1
+  done
+  
+  if [ "$BRIDGE_READY" = true ]; then
+    echo " ✅ Bridge socket 已就绪：/tmp/hermes-agent-bridge.sock"
+  else
+    echo " ⚠️ Bridge socket 未就绪，尝试备用 agent-root 重启..."
+    # 尝试备用路径
+    for alt_root in "/usr/local/lib/python3.11/site-packages/" "$HOME/.hermes/hermes-agent"; do
+      if [ "$alt_root" != "$BRIDGE_AGENT_ROOT" ]; then
+        rm -f /tmp/hermes-agent-bridge.sock
+        python3 "$BRIDGE_SCRIPT" --endpoint "$BRIDGE_ENDPOINT" --agent-root "$alt_root" --hermes-home "$BRIDGE_HERMES_HOME" --worker-profile default > /data/.hermes/logs/bridge.log 2>&1 &
+        BRIDGE_PID=$!
+        echo " 🔄 尝试备用路径：$alt_root (PID: $BRIDGE_PID)"
+        sleep 2
+        if [ -S "/tmp/hermes-agent-bridge.sock" ]; then
+          echo " ✅ Bridge socket 在备用路径就绪：$alt_root"
+          break
+        fi
+      fi
+    done
+  fi
+  
+  if [ "$BRIDGE_READY" = true ]; then
+    # 最终验证：检查进程是否存活
+    if ! kill -0 $BRIDGE_PID 2>/dev/null; then
+      echo " ⚠️ Bridge 进程已退出，但 socket 仍存在（可能是僵尸进程）"
+    fi
+  fi
 else
-    echo "   ⚠️ Bridge 脚本未找到: $BRIDGE_SCRIPT"
+  echo " ❌ Bridge 脚本未找到：$BRIDGE_SCRIPT"
+  echo " ⚠️ 将跳过 Bridge 启动，但某些功能可能不可用"
 fi
 
 # ==================== 启动 Gateway (API Server + 消息平台) ====================
