@@ -4,6 +4,9 @@ LABEL maintainer="Hermes Agent Community"
 LABEL version="0.10.0"
 LABEL description="Hermes Agent v0.10.0 with Web UI on Hugging Face Spaces"
 
+# 检测HERMES_WEB_UI最新版本
+ARG HERMES_WEB_UI_VERSION=latest
+
 # ==================== 环境变量 ====================
 ENV PYTHONUNBUFFERED=1
 ENV DEBIAN_FRONTEND=noninteractive
@@ -20,12 +23,12 @@ ENV HERMES_BIN=/usr/local/bin/hermes
 
 # ==================== 系统依赖 ====================
 RUN apt-get update && apt-get install -y \
-    build-essential \
     ffmpeg \
     git \
     curl \
     unzip \
     ca-certificates \
+    make gcc g++ \
     && rm -rf /var/lib/apt/lists/*
 
 # ==================== Node.js v23 ====================
@@ -70,7 +73,7 @@ RUN curl -sL https://github.com/mikefarah/yq/releases/latest/download/yq_linux_a
 
 # ==================== Python 依赖 ====================
 COPY requirements.txt /tmp/
-RUN pip install --no-cache-dir -r /tmp/requirements.txt
+RUN pip install --no-cache-dir --prefer-binary -r /tmp/requirements.txt
 
 # ==================== Hermes Agent ====================
 # 克隆并安装 Hermes Agent（不再构建内置 Dashboard 前端，由 hermes-web-ui 替代）
@@ -79,27 +82,24 @@ RUN git clone --depth 1 https://github.com/NousResearch/hermes-agent.git /tmp/he
     rm -rf /tmp/hermes-agent /root/.cache/pip
 
 # Playwright 浏览器（Hermes Agent 工具调用需要）
-RUN npx playwright install chromium --with-deps --only-shell
+RUN npx playwright install chromium --with-deps --only-shell && \
+    rm -rf /var/lib/apt/lists/* /var/cache/apt/archives/*
 
 # ==================== Hermes Web UI ====================
-# 克隆、构建、精简 hermes-web-ui（单层，避免中间态占用空间）
-RUN git clone --depth 1 https://github.com/EKKOLearnAI/hermes-web-ui.git /tmp/hermes-web-ui && \
-    cd /tmp/hermes-web-ui && \
-    npm pkg delete scripts.prepare && \
-    npm install && \
-    npm run build && \
-    npm prune --omit=dev && \
-    mkdir -p /opt/hermes-web-ui && \
-    cp -r dist node_modules package.json /opt/hermes-web-ui/ && \
-    rm -rf /tmp/hermes-web-ui /root/.npm
+# 直接安装 npm 发布的预构建包，彻底避免从源码克隆、安装 devDependencies 和编译（节省数分钟及大量 CPU/内存资源）
+# npm 包已包含 dist/(server|client|website) 以及 agent-bridge/hermes_bridge.py
+RUN mkdir -p /opt/hermes-web-ui && cd /opt/hermes-web-ui && \
+    npm init -y && \
+    npm install hermes-web-ui@${HERMES_WEB_UI_VERSION} --no-audit --no-fund --loglevel=error && \
+    ln -sf node_modules/hermes-web-ui/dist dist && \
+    ln -sf node_modules/hermes-web-ui/package.json package.json && \
+    rm -rf /root/.npm /opt/hermes-web-ui/package-lock.json
 
 # ==================== 应用代码 ====================
 WORKDIR /app
 
 COPY src/ /app/src/
 COPY entrypoint.sh /app/
-COPY image-proxy.js /app/
-COPY image-gen-siliconflow.ts /app/
 COPY config/config.yaml /data/.hermes/config.yaml
 
 # 创建数据目录
