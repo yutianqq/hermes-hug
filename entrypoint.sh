@@ -404,6 +404,15 @@ export API_SERVER_ENABLED=true
 export API_SERVER_PORT=8642
 export API_SERVER_HOST=127.0.0.1
 
+# 生成或复用 API Server 密钥
+if [ -n "$API_SERVER_KEY" ]; then
+    echo "   ℹ️  使用已有的 API_SERVER_KEY"
+else
+    API_SERVER_KEY=$(python3 -c "import secrets; print(secrets.token_hex(32))")
+    echo "   🔑 已生成新的 API_SERVER_KEY"
+fi
+export API_SERVER_KEY
+
 # 默认允许所有用户
 export GATEWAY_ALLOW_ALL_USERS="${GATEWAY_ALLOW_ALL_USERS:-true}"
 
@@ -445,6 +454,7 @@ PERSISTENT_VARS=(
     "AUTH_TOKEN"
     "HF_TOKEN"
     "HF_DATASET_REPO"
+    "API_SERVER_ENABLED" "API_SERVER_PORT" "API_SERVER_HOST" "API_SERVER_KEY"
 )
 
 declare -A env_entries=()
