@@ -152,7 +152,7 @@ map_provider_for_gateway() {
 # ---- 检测辅助模型 ----
 detect_vision_model() {
     if [ -n "$VISION_MODEL" ]; then echo "$VISION_MODEL"; return; fi
-    if [ -n "$NVIDIA_API_KEY" ]; then echo "qwen/qwen3.5-397b-a17b"; return; fi
+    if [ -n "$NVIDIA_API_KEY" ]; then echo "meta/llama-3.2-11b-vision-instruct"; return; fi
     echo ""
 }
 
