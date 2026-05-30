@@ -4,7 +4,7 @@
 
 # 主模型配置
 model:
-  default: "qwen/qwen3.5-397b-a17b"
+  default: "stepfun-ai/step-3.7-flash"
   provider: "nvidia"
   base_url: "https://integrate.api.nvidia.com/v1"
 
