@@ -658,29 +658,33 @@ echo ""
 
 # ==================== Auth Token 处理 ====================
 echo "🔑 配置 Web UI 认证..."
-if [ -z "$AUTH_TOKEN" ]; then
-    AUTH_TOKEN_FILE="/data/.hermes-web-ui/.token"
+AUTH_TOKEN_FILE="/data/.hermes-web-ui/.token"
+mkdir -p /data/.hermes-web-ui
+
+if [ -n "$AUTH_TOKEN" ]; then
+    echo " 🔒 检测到自定义 AUTH_TOKEN 环境变量，正在强制覆写系统凭证文件..."
+    printf "%s" "$AUTH_TOKEN" > "$AUTH_TOKEN_FILE"
+else
     if [ -f "$AUTH_TOKEN_FILE" ]; then
         AUTH_TOKEN=$(cat "$AUTH_TOKEN_FILE")
-        echo "   ✅ 已恢复 Web UI 认证 Token"
+        echo " ✅ 已恢复并沿用历史生成的安全 Token"
     else
         AUTH_TOKEN=$(openssl rand -hex 16 2>/dev/null || head -c 32 /dev/urandom | xxd -p | head -c 32)
-        mkdir -p /data/.hermes-web-ui
-        echo "$AUTH_TOKEN" > "$AUTH_TOKEN_FILE"
+        printf "%s" "$AUTH_TOKEN" > "$AUTH_TOKEN_FILE"
         echo ""
-        echo "   ╔══════════════════════════════════════════════════╗"
-        echo "   ║  🔑 Web UI 认证 Token (请保存！)                 ║"
-        echo "   ║  $AUTH_TOKEN"
-        echo "   ║                                                    ║"
-        echo "   ║  在 Web UI 登录页面输入此 Token                    ║"
-        echo "   ║  也可在 HF Spaces Settings 设置 AUTH_TOKEN 覆盖   ║"
-        echo "   ╚══════════════════════════════════════════════════╝"
+        echo " ╔════════════════════════╗"
+        echo " ║ 🔑 Web UI 认证 Token (请保存！)          ║"
+        echo " ║ $AUTH_TOKEN                            ║"
+        echo " ║                                        ║"
+        echo " ║ 在 Web UI 登录页面输入此 Token            ║"
+        echo " ╚════════════════════════╝"
         echo ""
     fi
-else
-    echo "   ✅ 使用环境变量中的 AUTH_TOKEN"
 fi
-export AUTH_TOKEN
+export AUTH_TOKEN="$AUTH_TOKEN"
+export WEBUI_AUTH_TOKEN="$AUTH_TOKEN"
+export HERMES_WEBUI_TOKEN="$AUTH_TOKEN"
+export WEB_UI_TOKEN="$AUTH_TOKEN"
 
 # ==================== 修复 hermes-web-ui v0.5.30+ agent bridge ====================
 echo "🔧 修复 agent bridge..."
