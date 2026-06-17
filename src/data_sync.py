@@ -58,6 +58,7 @@ class DatasetManager:
             'logs': {'path': self.hermes_home / 'logs', 'skip_backup': True},  # 日志大且不重要
             'cron': {'path': self.hermes_home / 'cron', 'skip_backup': False},
             'webui_token': {'path': Path('/data/.hermes-web-ui') / '.token', 'skip_backup': False},
+            'webui_db': {'path': Path('/home/appuser/.hermes-web-ui') / 'hermes-web-ui.db', 'skip_backup': False},
             'image_cache': {'path': self.hermes_home / 'image_cache', 'skip_backup': True},  # 图片缓存大
             'baoyu_skills': {'path': Path('/home/appuser/.baoyu-skills'), 'skip_backup': False},
         }
@@ -254,6 +255,12 @@ class DatasetManager:
             if not webui_info.get('skip_backup') and webui_info['path'].exists():
                 (self.temp_dir / 'webui').mkdir(exist_ok=True)
                 shutil.copy2(webui_info['path'], self.temp_dir / 'webui' / '.token')
+
+            # 前端用户数据库
+            webui_db_info = self.path_mapping['webui_db']
+            if not webui_db_info.get('skip_backup') and webui_db_info['path'].exists():
+                (self.temp_dir / 'webui').mkdir(exist_ok=True)
+                shutil.copy2(webui_db_info['path'], self.temp_dir / 'webui' / 'hermes-web-ui.db')
             
             # 添加元数据
             metadata = {
@@ -378,6 +385,7 @@ class DatasetManager:
             'logs': self.path_mapping['logs']['path'],
             'cron': self.path_mapping['cron']['path'],
             'webui/.token': self.path_mapping['webui_token']['path'],
+            'webui/hermes-web-ui.db': Path('/home/appuser/.hermes-web-ui') / 'hermes-web-ui.db',
             'image_cache': self.path_mapping['image_cache']['path'],
             'baoyu_skills': self.path_mapping['baoyu_skills']['path'],
         }
