@@ -812,6 +812,7 @@ export PORT=7860
 export UPSTREAM=http://127.0.0.1:8642
 export HERMES_BIN=/usr/local/bin/hermes
 export HERMES_HOME=/data/.hermes
+export AGENT_BRIDGE_ENDPOINT="ipc:///tmp/hermes-agent-bridge.sock" 
 
 # 优雅关闭
 cleanup() {
