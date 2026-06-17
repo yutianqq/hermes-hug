@@ -682,9 +682,6 @@ else
     fi
 fi
 export AUTH_TOKEN="$AUTH_TOKEN"
-export WEBUI_AUTH_TOKEN="$AUTH_TOKEN"
-export HERMES_WEBUI_TOKEN="$AUTH_TOKEN"
-export WEB_UI_TOKEN="$AUTH_TOKEN"
 
 # ==================== 修复 hermes-web-ui v0.5.30+ agent bridge ====================
 echo "🔧 修复 agent bridge..."
