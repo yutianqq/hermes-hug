@@ -487,6 +487,7 @@ echo "   ✅ 已写入 ${RESTORED_COUNT} 个环境变量（含恢复的持久化
 # ==================== 启动 Agent Bridge (必须在 Gateway 之前) ====================
 echo "🔌 启动 Agent Bridge..."
 BRIDGE_ENDPOINT="ipc:///tmp/hermes-agent-bridge.sock"
+BRIDGE_SCRIPT="/opt/hermes-web-ui/node_modules/hermes-web-ui/dist/server/agent-bridge/python/hermes_bridge.py"
 
 # 自动检测正确的 agent-root（优先尝试 site-packages）
 BRIDGE_AGENT_ROOT=""
@@ -497,13 +498,13 @@ for candidate in "/usr/local/lib/python3.11/site-packages/" "$HOME/.hermes/herme
   fi
 done
 if [ -z "$BRIDGE_AGENT_ROOT" ]; then
-  BRIDGE_AGENT_ROOT="/usr/local/lib/python3.11/site-packages/"
+  BRIDGE_AGENT_ROOT="/usr/local/lib/python3.11/site-packages/hermes_cli"
 fi
 
 BRIDGE_HERMES_HOME="${HERMES_HOME:-$HOME/.hermes}"
 
 # 确保 bridge 脚本存在
-BRIDGE_SCRIPT="/opt/hermes-web-ui/dist/server/agent-bridge/hermes_bridge.py"
+# BRIDGE_SCRIPT="/opt/hermes-web-ui/dist/server/agent-bridge/hermes_bridge.py"
 
 if [ -f "$BRIDGE_SCRIPT" ]; then
   # 清理旧的 socket 文件
