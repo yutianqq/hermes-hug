@@ -14,10 +14,10 @@ import hashlib
 from pathlib import Path
 from datetime import datetime
 from typing import Optional, Dict, List
-
 from huggingface_hub import HfApi, hf_hub_download, upload_folder
 from loguru import logger
 import re
+import sqlite3
 
 # 文件监控（可选）
 try:
@@ -128,6 +128,18 @@ class DatasetManager:
         except Exception as e:
             logger.warning(f"Failed to save sync state: {e}")
     
+    def _safe_copy_db(self, src: Path, dst: Path) -> None:
+        """安全复制 SQLite 数据库——先 WAL checkpoint 再复制"""
+        if not src.exists():
+            return
+        try:
+            conn = sqlite3.connect(str(src))
+            conn.execute('PRAGMA wal_checkpoint(TRUNCATE)')
+            conn.close()
+        except Exception as e:
+            logger.warning(f"WAL checkpoint failed for {src}: {e}")
+        shutil.copy2(src, dst)
+
     def _has_changes(self, state: Dict) -> bool:
         """检查是否有文件变化（增量备份核心）"""
         if not state.get('last_sync'):
@@ -230,7 +242,7 @@ class DatasetManager:
             # 数据库
             db_info = self.path_mapping['state_db']
             if not db_info.get('skip_backup') and db_info['path'].exists():
-                shutil.copy2(db_info['path'], self.temp_dir / 'state' / 'state.db')
+                self._safe_copy_db(db_info['path'], self.temp_dir / 'state' / 'state.db')
             
             # 日志 - 跳过（大且不重要）
             # if self.path_mapping['logs'].exists():
@@ -260,7 +272,7 @@ class DatasetManager:
             webui_db_info = self.path_mapping['webui_db']
             if not webui_db_info.get('skip_backup') and webui_db_info['path'].exists():
                 (self.temp_dir / 'webui').mkdir(exist_ok=True)
-                shutil.copy2(webui_db_info['path'], self.temp_dir / 'webui' / 'hermes-web-ui.db')
+                self._safe_copy_db(webui_db_info['path'], self.temp_dir / 'webui' / 'hermes-web-ui.db')
             
             # 添加元数据
             metadata = {
@@ -385,7 +397,7 @@ class DatasetManager:
             'logs': self.path_mapping['logs']['path'],
             'cron': self.path_mapping['cron']['path'],
             'webui/.token': self.path_mapping['webui_token']['path'],
-            'webui/hermes-web-ui.db': Path('/home/appuser/.hermes-web-ui') / 'hermes-web-ui.db',
+            'webui/hermes-web-ui.db': self.path_mapping['webui_db']['path'],
             'image_cache': self.path_mapping['image_cache']['path'],
             'baoyu_skills': self.path_mapping['baoyu_skills']['path'],
         }
