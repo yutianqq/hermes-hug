@@ -814,15 +814,7 @@ export PORT=7860
 export UPSTREAM=http://127.0.0.1:8642
 export HERMES_BIN=/usr/local/bin/hermes
 export HERMES_HOME=/data/.hermes
-export AGENT_BRIDGE_ENDPOINT="ipc:///tmp/hermes-agent-bridge.sock"
-
-# 解决 HF Spaces 代理层 ERR_CONNECTION_CLOSED 问题
-# 大静态资源（vendor.js, ui-vendor.js, mermaid.js）在 HF 反向代理中可能被中断
-# 设置较长的 keep-alive 超时，并让 Node 复用连接
-export NODE_OPTIONS="${NODE_OPTIONS:+$NODE_OPTIONS }--max-http-header-size=32768"
-# 通过环境变量告诉 BFF server 使用更高的超时
-export BFF_KEEP_ALIVE_TIMEOUT=120000
-export BFF_HEADERS_TIMEOUT=60000
+export AGENT_BRIDGE_ENDPOINT="ipc:///tmp/hermes-agent-bridge.sock" 
 
 # 优雅关闭
 cleanup() {
