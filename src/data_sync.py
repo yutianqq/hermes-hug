@@ -57,7 +57,7 @@ class DatasetManager:
             'state_db': {'path': self.hermes_home / 'state.db', 'skip_backup': False},
             'logs': {'path': self.hermes_home / 'logs', 'skip_backup': True},  # 日志大且不重要
             'cron': {'path': self.hermes_home / 'cron', 'skip_backup': False},
-            'webui_token': {'path': Path('/data/.hermes-web-ui') / '.token', 'skip_backup': False},
+            'webui_token': {'path': Path('/data/.hermes-web-ui') / '.token', 'skip_backup': True},  # 不备份，每次启动从 AUTH_TOKEN 环境变量读取
             'webui_db': {'path': Path('/home/appuser/.hermes-web-ui') / 'hermes-web-ui.db', 'skip_backup': False},
             'image_cache': {'path': self.hermes_home / 'image_cache', 'skip_backup': True},  # 图片缓存大
             'baoyu_skills': {'path': Path('/home/appuser/.baoyu-skills'), 'skip_backup': False},
@@ -396,7 +396,7 @@ class DatasetManager:
             'state/state.db': self.path_mapping['state_db']['path'],
             'logs': self.path_mapping['logs']['path'],
             'cron': self.path_mapping['cron']['path'],
-            'webui/.token': self.path_mapping['webui_token']['path'],
+            # 'webui/.token': 不恢复，每次启动必须通过 AUTH_TOKEN 环境变量设置
             'webui/hermes-web-ui.db': self.path_mapping['webui_db']['path'],
             'image_cache': self.path_mapping['image_cache']['path'],
             'baoyu_skills': self.path_mapping['baoyu_skills']['path'],
