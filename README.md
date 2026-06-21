@@ -18,7 +18,8 @@ pinned: false
 | ------------------------------------------------ | ---------------------------------- | ------------- | ------------------------------------------------------------ |
 | **HF_DATASET_REPO**                            | `yutianqq/hermes-backup`           | **Variable**  | 指定用来存聊天记录、记忆和配置的 HF 数据集仓                                     |
 | **HF_TOKEN**                                   | `hf_AbCdEfGhIjKlMnOpQrStUvWxYz...` | **Secret**    | 赋予脚本自动上传备份文件到上面数据集的读写令牌                                      |
-| **AUTH_TOKEN**                                 | `admin888`_(自己编一个)_                | **Variable**  | api调用所需的token                                  |
+| **AUTH_USERNAME**                                 | `admin`_(自己编一个)_                | **Variable**  | 前端登录用户名                                  |
+| **AUTH_TOKEN**                                 | `admin888`_(自己编一个)_                | **Variable**  | 前端登录密码，也是api调用所需的token                                  |
 | **SILICONFLOW_API_KEY**<br><br>_(或任意一个大模型KEY)_ | `sk-xxxxxxxxxxxxxxxxxxxxxxxxxxxx`  | **Secret**    | 大模型主力 Key。填了它，脚本会自动将主模型路由设为对应的默认模型（如硅基的 `DeepSeek-V4-Flash`） |
 
 ### 1. 核心与备份变量
@@ -57,7 +58,5 @@ _(根据你选择的模型，_**_至少填一项_**_，且强烈建议全部设�
 
 | **环境变量名**                     | **格式/示例值**                 | **强制/可选** | **变量类型 (HF)**   | **说明**                               |
 | ----------------------------- | -------------------------- | --------- | --------------- | ------------------------------------ |
-| **AUTH_TOKEN**              | 纯文本（如 `MyAgentPass123`）    | 建议设置      | Variable/Secret | API调用所需的token       |
-|                               |                            |           |                 |                                      |
 | **GATEWAY_ALLOW_ALL_USERS** | `true` | `false`          | 可选        | Variable        | 是否允许所有外部用户访问网关，默认为 `true`            |
 | **TELEGRAM_BOT_TOKEN**      | `123456789:
