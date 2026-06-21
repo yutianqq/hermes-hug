@@ -804,33 +804,13 @@ else
     echo "      which hermes: $(which hermes 2>/dev/null || echo '未找到')"
 fi
 
-# ==================== 启动 Auth Proxy (HTTP Basic Auth) ====================
-echo "🔒 启动认证代理..."
-AUTH_PROXY_SCRIPT="/app/auth-proxy.js"
-
-if [ -f "$AUTH_PROXY_SCRIPT" ]; then
-    export PROXY_PORT=7860
-    export BFF_PORT=7861
-    export BFF_HOST=127.0.0.1
-    # 如果用户设置了 AUTH_USERNAME/AUTH_PASSWORD 就用，否则用 AUTH_TOKEN 作为密码
-    export AUTH_USERNAME="${AUTH_USERNAME:-admin}"
-    export AUTH_PASSWORD="${AUTH_PASSWORD:-$AUTH_TOKEN}"
-    
-    node "$AUTH_PROXY_SCRIPT" &
-    AUTH_PROXY_PID=$!
-    echo "   ✅ 认证代理已启动 (PID: $AUTH_PROXY_PID, 端口: 7860)"
-else
-    echo "   ⚠️ auth-proxy.js 未找到，跳过认证代理，BFF 将直接暴露在 7860 端口"
-    export BFF_PORT=7860
-fi
-
 # ==================== 启动 Web UI (BFF Server) ====================
 echo "🌐 启动 Hermes Web UI..."
-echo "   BFF Server: http://127.0.0.1:${BFF_PORT:-7860}"
+echo "   BFF Server: http://0.0.0.0:7860"
 echo "   Upstream:   http://127.0.0.1:8642"
 echo ""
 
-export PORT="${BFF_PORT:-7860}"
+export PORT=7860
 export UPSTREAM=http://127.0.0.1:8642
 export HERMES_BIN=/usr/local/bin/hermes
 export HERMES_HOME=/data/.hermes
@@ -846,12 +826,7 @@ cleanup() {
         python -m src.data_sync backup --force 2>/dev/null || echo "   ⚠️ 备份失败"
     fi
 
-    # 停止各进程（顺序：Auth Proxy → BFF → Bridge → Gateway → Sync）
-    if [ -n "$AUTH_PROXY_PID" ] && kill -0 $AUTH_PROXY_PID 2>/dev/null; then
-        echo "   🛑 停止 Auth Proxy..."
-        kill $AUTH_PROXY_PID 2>/dev/null || true
-        wait $AUTH_PROXY_PID 2>/dev/null || true
-    fi
+    # 停止各进程（顺序：BFF → Bridge → Gateway → Sync）
     if [ -n "$BRIDGE_PID" ] && kill -0 $BRIDGE_PID 2>/dev/null; then
         echo "   🛑 停止 Agent Bridge..."
         kill $BRIDGE_PID 2>/dev/null || true
@@ -880,16 +855,15 @@ cleanup() {
 
 trap cleanup SIGTERM SIGINT
 
-# 启动 BFF Server（绑定内部端口）
-PORT="${BFF_PORT:-7860}" node /opt/hermes-web-ui/dist/server/index.js &
+# 启动 BFF Server (直接绑定 7860 端口)
+PORT=7860 node /opt/hermes-web-ui/dist/server/index.js &
 BFF_PID=$!
 
-# 等待 BFF 就绪（检测内部端口）
+# 等待 BFF 就绪
 echo "   ⏳ 等待 Web UI 就绪..."
 BFF_READY=false
-BFF_CHECK_PORT="${BFF_PORT:-7860}"
 for i in $(seq 1 20); do
-    if curl -sf "http://127.0.0.1:${BFF_CHECK_PORT}/health" > /dev/null 2>&1; then
+    if curl -sf http://localhost:7860/health > /dev/null 2>&1; then
         BFF_READY=true
         break
     fi
@@ -897,7 +871,7 @@ for i in $(seq 1 20); do
 done
 
 if [ "$BFF_READY" = true ]; then
-    echo "   ✅ Web UI 已就绪 → http://localhost:${BFF_CHECK_PORT}"
+    echo "   ✅ Web UI 已就绪 → http://localhost:7860"
 else
     echo "   ⚠️ Web UI 未在 20 秒内就绪，请查看日志"
 fi
