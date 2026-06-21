@@ -100,6 +100,7 @@ WORKDIR /app
 
 COPY src/ /app/src/
 COPY entrypoint.sh /app/
+COPY auth-proxy.js /app/
 COPY config/config.yaml /data/.hermes/config.yaml
 
 # 创建数据目录
