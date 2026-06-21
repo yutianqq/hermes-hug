@@ -114,7 +114,10 @@ const server = http.createServer((clientReq, clientRes) => {
                 const { username, password } = JSON.parse(body);
                 if (AUTH_ENABLED && username === AUTH_USERNAME && password === AUTH_PASSWORD) {
                     const token = createSessionToken(username);
-                    clientRes.writeHead(200, { 'Content-Type': 'application/json' });
+                    clientRes.writeHead(200, {
+                        'Content-Type': 'application/json',
+                        'Set-Cookie': `hermes_session=${token}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${SESSION_TTL / 1000}`,
+                    });
                     clientRes.end(JSON.stringify({ success: true, token }));
                 } else {
                     clientRes.writeHead(401, { 'Content-Type': 'application/json' });
@@ -353,18 +356,15 @@ const form = document.getElementById('loginForm');
 const error = document.getElementById('errorMsg');
 const btn = document.getElementById('submitBtn');
 
-// 检查是否已有 session
+// 检查是否已有 session cookie
 const cookies = document.cookie.split(';').reduce((acc, c) => {
   const [k, v] = c.trim().split('=');
   if (k) acc[k] = v;
   return acc;
 }, {});
 if (cookies.hermes_session) {
-  fetch('/api/auth/verify?token=' + encodeURIComponent(cookies.hermes_session))
-    .then(r => r.json())
-    .then(data => {
-      if (data.valid) window.location.replace('/');
-    });
+  // 直接跳转首页，由服务端验证 session
+  window.location.replace('/');
 }
 
 form.addEventListener('submit', async (e) => {
@@ -383,7 +383,6 @@ form.addEventListener('submit', async (e) => {
   error.classList.remove('show');
 
   try {
-    // 先尝试 Basic Auth（兼容旧方式）
     const resp = await fetch('/api/auth/login', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -392,18 +391,20 @@ form.addEventListener('submit', async (e) => {
 
     if (resp.ok) {
       const data = await resp.json();
-      // 同时设置 Basic Auth 凭据供后续请求
-      sessionStorage.setItem('hermes_auth', btoa(username + ':' + password));
+      // 服务端会通过 Set-Cookie 设置 session，直接跳转即可
       window.location.replace('/');
     } else {
-      // 回退到直接 Basic Auth
-      sessionStorage.setItem('hermes_auth', btoa(username + ':' + password));
-      window.location.replace('/');
+      const data = await resp.json().catch(() => ({}));
+      error.textContent = data.message || '用户名或密码错误';
+      error.classList.add('show');
+      btn.disabled = false;
+      btn.textContent = '登 录';
     }
   } catch (err) {
-    // 网络错误，直接尝试 Basic Auth
-    sessionStorage.setItem('hermes_auth', btoa(username + ':' + password));
-    window.location.replace('/');
+    error.textContent = '网络错误，请重试';
+    error.classList.add('show');
+    btn.disabled = false;
+    btn.textContent = '登 录';
   }
 });
 </script>
